@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/song.dart';
 
@@ -41,6 +42,9 @@ class AudioPlayerService {
         } catch (e) {
           debugPrint('JustAudioBackground init warning: $e');
         }
+
+        // Request notification permission on Android 13+
+        await requestNotificationPermission();
       }
       _isBackgroundInitialized = true;
     }
@@ -53,6 +57,20 @@ class AudioPlayerService {
       }
     } catch (e) {
       debugPrint('Could not initialize artwork cache directory: $e');
+    }
+  }
+
+  /// Request notification permission on Android 13+
+  Future<void> requestNotificationPermission() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final status = await Permission.notification.status;
+        if (!status.isGranted) {
+          await Permission.notification.request();
+        }
+      } catch (e) {
+        debugPrint('Notification permission request error: $e');
+      }
     }
   }
 
@@ -94,6 +112,48 @@ class AudioPlayerService {
     _currentQueue.add(song);
     final source = await _createAudioSource(song);
     await _player.addAudioSource(source);
+  }
+
+  /// Insert a single song to play immediately after the current song
+  Future<void> insertSongNext(Song song) async {
+    final currentIndex = _player.currentIndex ?? 0;
+    final targetIndex = (_currentQueue.isEmpty) ? 0 : (currentIndex + 1).clamp(0, _currentQueue.length);
+    _currentQueue.insert(targetIndex, song);
+    final source = await _createAudioSource(song);
+    await _player.insertAudioSource(targetIndex, source);
+  }
+
+  /// Reorders a song within the active queue from [oldIndex] to [newIndex]
+  Future<void> reorderQueue(int oldIndex, int newIndex) async {
+    if (oldIndex < 0 || oldIndex >= _currentQueue.length) return;
+    if (newIndex < 0 || newIndex >= _currentQueue.length) return;
+    if (oldIndex == newIndex) return;
+
+    final song = _currentQueue.removeAt(oldIndex);
+    _currentQueue.insert(newIndex, song);
+    await _player.moveAudioSource(oldIndex, newIndex);
+  }
+
+  /// Clears all songs after the current song in the queue
+  Future<void> clearUpcomingQueue() async {
+    final currentIndex = _player.currentIndex ?? 0;
+    if (currentIndex + 1 >= _currentQueue.length) return;
+
+    final countToRemove = _currentQueue.length - (currentIndex + 1);
+    for (int i = 0; i < countToRemove; i++) {
+      _currentQueue.removeLast();
+      await _player.removeAudioSourceAt(_currentQueue.length);
+    }
+  }
+
+  /// Seek directly to a specific track index in the queue
+  Future<void> seekToIndex(int index) async {
+    if (index >= 0 && index < _currentQueue.length) {
+      await _player.seek(Duration.zero, index: index);
+      if (!_player.playing) {
+        await _player.play();
+      }
+    }
   }
 
   /// Remove a song at [index] from the active queue

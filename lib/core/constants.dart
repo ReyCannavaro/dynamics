@@ -9,6 +9,7 @@ class DynamicsConstants {
   static const String boxLyrics = 'dynamics_lyrics_box';
   static const String boxProfile = 'dynamics_profile_box';
   static const String boxSettings = 'dynamics_settings_box';
+  static const String boxPlaylists = 'dynamics_playlists_box';
 
   // --- STORAGE KEYS ---
   static const String keyProfile = 'user_profile';

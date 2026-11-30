@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../core/constants.dart';
+import '../models/playlist.dart';
 import '../models/song.dart';
 import '../models/user_profile.dart';
 
@@ -20,6 +21,7 @@ class StorageService {
   late Box<String> _lyricsBox;
   late Box<dynamic> _profileBox;
   late Box<dynamic> _settingsBox;
+  late Box<Map> _playlistsBox;
 
   bool _isInitialized = false;
   bool get isInitialized => _isInitialized;
@@ -39,6 +41,7 @@ class StorageService {
     _lyricsBox = await Hive.openBox<String>(DynamicsConstants.boxLyrics);
     _profileBox = await Hive.openBox<dynamic>(DynamicsConstants.boxProfile);
     _settingsBox = await Hive.openBox<dynamic>(DynamicsConstants.boxSettings);
+    _playlistsBox = await Hive.openBox<Map>(DynamicsConstants.boxPlaylists);
 
     // Initialize default profile if absent
     if (!_profileBox.containsKey(DynamicsConstants.keyProfile)) {
@@ -195,6 +198,64 @@ class StorageService {
   }
 
   // ==========================================
+  // PLAYLIST OPERATIONS
+  // ==========================================
+
+  /// Save or update a playlist
+  Future<void> savePlaylist(Playlist playlist) async {
+    _checkInit();
+    await _playlistsBox.put(playlist.id, playlist.toMap());
+  }
+
+  /// Delete a playlist by ID
+  Future<void> deletePlaylist(String playlistId) async {
+    _checkInit();
+    await _playlistsBox.delete(playlistId);
+  }
+
+  /// Get a single playlist by ID
+  Playlist? getPlaylist(String playlistId) {
+    _checkInit();
+    final raw = _playlistsBox.get(playlistId);
+    if (raw == null) return null;
+    return Playlist.fromMap(raw);
+  }
+
+  /// Get all playlists sorted by updatedAt (most recent first)
+  List<Playlist> getAllPlaylists() {
+    _checkInit();
+    final List<Playlist> list = [];
+    for (final raw in _playlistsBox.values) {
+      list.add(Playlist.fromMap(raw));
+    }
+    list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list;
+  }
+
+  /// Add a song to a playlist
+  Future<void> addSongToPlaylist(String playlistId, String songId) async {
+    _checkInit();
+    final playlist = getPlaylist(playlistId);
+    if (playlist == null) return;
+    if (playlist.containsSong(songId)) return;
+
+    final updatedSongs = List<String>.from(playlist.songIds)..add(songId);
+    final updatedPlaylist = playlist.copyWith(songIds: updatedSongs);
+    await savePlaylist(updatedPlaylist);
+  }
+
+  /// Remove a song from a playlist
+  Future<void> removeSongFromPlaylist(String playlistId, String songId) async {
+    _checkInit();
+    final playlist = getPlaylist(playlistId);
+    if (playlist == null) return;
+
+    final updatedSongs = List<String>.from(playlist.songIds)..remove(songId);
+    final updatedPlaylist = playlist.copyWith(songIds: updatedSongs);
+    await savePlaylist(updatedPlaylist);
+  }
+
+  // ==========================================
   // SETTINGS & PLAYBACK STATE PERSISTENCE
   // ==========================================
 
@@ -229,6 +290,7 @@ class StorageService {
     await _lyricsBox.clear();
     await _profileBox.clear();
     await _settingsBox.clear();
+    await _playlistsBox.clear();
   }
 
   /// Close all Hive boxes
@@ -238,6 +300,7 @@ class StorageService {
     await _lyricsBox.close();
     await _profileBox.close();
     await _settingsBox.close();
+    await _playlistsBox.close();
     _isInitialized = false;
   }
 

@@ -2,20 +2,108 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
+import '../../models/song.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/playlist_provider.dart';
+import '../widgets/album_art_image.dart';
 import '../widgets/dynamics_logo.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/song_tile.dart';
+import 'playlist_detail_screen.dart';
 
-/// Primary Home & Library Screen for Dynamics
-class HomeScreen extends StatelessWidget {
+enum HomeFilter {
+  all,
+  playlists,
+  favorites,
+  mostPlayed,
+}
+
+/// Primary Home & Library Screen for Dynamics with Playlist support
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  HomeFilter _currentFilter = HomeFilter.all;
+
+  void _showCreatePlaylistDialog(BuildContext context) {
+    final textController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: DynamicsTheme.darkSurface,
+        shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
+        title: const Text(
+          'New Playlist',
+          style: TextStyle(
+            color: DynamicsTheme.textBase,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
+        ),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          style: const TextStyle(color: DynamicsTheme.textBase),
+          cursorColor: DynamicsTheme.spotifyGreen,
+          decoration: const InputDecoration(
+            hintText: 'Give your playlist a name',
+            hintStyle: TextStyle(color: DynamicsTheme.textSubtle),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: DynamicsTheme.divider),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: DynamicsTheme.spotifyGreen, width: 2),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel', style: TextStyle(color: DynamicsTheme.textMuted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: DynamicsTheme.spotifyGreen,
+              foregroundColor: DynamicsTheme.nearBlack,
+              shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
+            ),
+            onPressed: () async {
+              final name = textController.text.trim();
+              if (name.isNotEmpty) {
+                final playlistProvider = Provider.of<PlaylistProvider?>(context, listen: false);
+                if (playlistProvider != null) {
+                  final newPlaylist = await playlistProvider.createPlaylist(name);
+                  if (dialogCtx.mounted) {
+                    Navigator.of(dialogCtx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => PlaylistDetailScreen(playlistId: newPlaylist.id),
+                      ),
+                    );
+                  }
+                } else {
+                  Navigator.of(dialogCtx).pop();
+                }
+              }
+            },
+            child: const Text('Create', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryProvider>();
     final player = context.watch<PlayerProvider>();
+    final playlistProvider = context.watch<PlaylistProvider?>();
 
     return Scaffold(
       backgroundColor: DynamicsTheme.nearBlack,
@@ -33,7 +121,6 @@ class HomeScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const DynamicsLogo(fontSize: 28),
-                        // Loading indicator if importing
                         if (library.isLoading)
                           const SizedBox(
                             width: 20,
@@ -52,19 +139,35 @@ class HomeScreen extends StatelessWidget {
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          PillButton(
-                            label: 'Import Files',
-                            icon: Icons.audio_file_rounded,
-                            variant: PillButtonVariant.primary,
-                            onTap: () => library.importFiles(),
-                          ),
-                          const SizedBox(width: 10),
-                          PillButton(
-                            label: 'Import Folder',
-                            icon: Icons.folder_open_rounded,
-                            variant: PillButtonVariant.dark,
-                            onTap: () => library.importFolder(),
-                          ),
+                          if (_currentFilter == HomeFilter.playlists) ...[
+                            PillButton(
+                              label: 'New Playlist',
+                              icon: Icons.add_rounded,
+                              variant: PillButtonVariant.primary,
+                              onTap: () => _showCreatePlaylistDialog(context),
+                            ),
+                            const SizedBox(width: 10),
+                            PillButton(
+                              label: 'Import Files',
+                              icon: Icons.audio_file_rounded,
+                              variant: PillButtonVariant.dark,
+                              onTap: () => library.importFiles(),
+                            ),
+                          ] else ...[
+                            PillButton(
+                              label: 'Import Files',
+                              icon: Icons.audio_file_rounded,
+                              variant: PillButtonVariant.primary,
+                              onTap: () => library.importFiles(),
+                            ),
+                            const SizedBox(width: 10),
+                            PillButton(
+                              label: 'Import Folder',
+                              icon: Icons.folder_open_rounded,
+                              variant: PillButtonVariant.dark,
+                              onTap: () => library.importFolder(),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -76,33 +179,60 @@ class HomeScreen extends StatelessWidget {
                       child: Row(
                         children: [
                           _buildFilterChip(
-                            context: context,
                             label: 'All Tracks',
-                            isSelected: library.sortOption != SortOption.favorites &&
-                                library.sortOption != SortOption.mostPlayed,
-                            onTap: () => library.setSortOption(SortOption.dateAdded),
+                            isSelected: _currentFilter == HomeFilter.all,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.all);
+                              library.setSortOption(SortOption.dateAdded);
+                            },
                           ),
                           const SizedBox(width: 8),
                           _buildFilterChip(
-                            context: context,
+                            label: 'Playlists',
+                            isSelected: _currentFilter == HomeFilter.playlists,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.playlists);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildFilterChip(
                             label: 'Favorites',
-                            isSelected: library.sortOption == SortOption.favorites,
-                            onTap: () => library.setSortOption(SortOption.favorites),
+                            isSelected: _currentFilter == HomeFilter.favorites,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.favorites);
+                              library.setSortOption(SortOption.favorites);
+                            },
                           ),
                           const SizedBox(width: 8),
                           _buildFilterChip(
-                            context: context,
                             label: 'Most Played',
-                            isSelected: library.sortOption == SortOption.mostPlayed,
-                            onTap: () => library.setSortOption(SortOption.mostPlayed),
+                            isSelected: _currentFilter == HomeFilter.mostPlayed,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.mostPlayed);
+                              library.setSortOption(SortOption.mostPlayed);
+                            },
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 16),
 
-                    // Count Header
-                    if (library.songs.isNotEmpty)
+                    // Count & Sort Header
+                    if (_currentFilter == HomeFilter.playlists)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${playlistProvider?.playlists.length ?? 0} ${(playlistProvider?.playlists.length ?? 0) == 1 ? 'playlist' : 'playlists'}',
+                            style: const TextStyle(
+                              color: DynamicsTheme.textMuted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (library.songs.isNotEmpty)
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -153,8 +283,10 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
 
-            // Track List or Empty State
-            if (library.songs.isEmpty)
+            // Main Content: Playlists or Track List
+            if (_currentFilter == HomeFilter.playlists)
+              _buildPlaylistsSection(context, playlistProvider, library.songs)
+            else if (library.songs.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: _buildEmptyState(context, library),
@@ -189,8 +321,140 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildPlaylistsSection(
+    BuildContext context,
+    PlaylistProvider? playlistProvider,
+    List<Song> allSongs,
+  ) {
+    final playlists = playlistProvider?.playlists ?? [];
+
+    if (playlists.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32.0),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 80,
+                  height: 80,
+                  decoration: const BoxDecoration(
+                    color: DynamicsTheme.darkSurface,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.queue_music_rounded,
+                    size: 36,
+                    color: DynamicsTheme.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const Text(
+                  'No Playlists Yet',
+                  style: TextStyle(
+                    color: DynamicsTheme.textBase,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Organize your favorite local songs into custom offline playlists without duplicating files.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: DynamicsTheme.textMuted,
+                    fontSize: 14,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                PillButton(
+                  label: 'Create Playlist',
+                  icon: Icons.add_rounded,
+                  variant: PillButtonVariant.primary,
+                  onTap: () => _showCreatePlaylistDialog(context),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final songMap = {for (final s in allSongs) s.id: s};
+
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final playlist = playlists[index];
+
+          // Find first song with cover art in this playlist
+          Song? firstSongWithArt;
+          for (final songId in playlist.songIds) {
+            final s = songMap[songId];
+            if (s != null && s.coverArtBytes != null && s.coverArtBytes!.isNotEmpty) {
+              firstSongWithArt = s;
+              break;
+            }
+          }
+
+          return ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 52,
+                height: 52,
+                child: firstSongWithArt != null
+                    ? AlbumArtImage(bytes: firstSongWithArt.coverArtBytes, size: 52)
+                    : Container(
+                        color: DynamicsTheme.midDark,
+                        child: const Icon(
+                          Icons.queue_music_rounded,
+                          color: DynamicsTheme.textMuted,
+                          size: 26,
+                        ),
+                      ),
+              ),
+            ),
+            title: Text(
+              playlist.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: DynamicsTheme.textBase,
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
+              ),
+            ),
+            subtitle: Text(
+              'Playlist • ${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
+              style: const TextStyle(
+                color: DynamicsTheme.textMuted,
+                fontSize: 13,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: DynamicsTheme.textMuted,
+            ),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
+                ),
+              );
+            },
+          );
+        },
+        childCount: playlists.length,
+      ),
+    );
+  }
+
   Widget _buildFilterChip({
-    required BuildContext context,
     required String label,
     required bool isSelected,
     required VoidCallback onTap,

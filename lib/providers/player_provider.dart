@@ -21,7 +21,16 @@ class PlayerProvider extends ChangeNotifier {
   Song? get currentSong => _currentSong;
 
   List<Song> _queue = [];
-  List<Song> get queue => List.unmodifiable(_queue);
+  List<Song> get queue => _audioService.currentQueue.isNotEmpty ? _audioService.currentQueue : _queue;
+  int get currentIndex => _audioService.player.currentIndex ?? 0;
+  List<Song> get upcomingQueue {
+    final q = queue;
+    final idx = currentIndex;
+    if (idx + 1 < q.length) {
+      return q.sublist(idx + 1);
+    }
+    return [];
+  }
 
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
@@ -160,6 +169,62 @@ class PlayerProvider extends ChangeNotifier {
       initialIndex: initialIndex >= 0 ? initialIndex : 0,
       autoPlay: true,
     );
+  }
+
+  /// Play an entire queue of songs starting at [initialIndex]
+  Future<void> playQueue(List<Song> songs, {int initialIndex = 0}) async {
+    if (songs.isEmpty) return;
+    final validIndex = initialIndex.clamp(0, songs.length - 1);
+    final initialSong = songs[validIndex];
+    await playSong(initialSong, contextQueue: songs);
+  }
+
+  /// Insert song to play immediately after the current song
+  Future<void> playNext(Song song) async {
+    if (_currentSong == null) {
+      await playSong(song);
+      return;
+    }
+    await _audioService.insertSongNext(song);
+    notifyListeners();
+  }
+
+  /// Add song to the end of the active queue
+  Future<void> addToQueue(Song song) async {
+    if (_currentSong == null) {
+      await playSong(song);
+      return;
+    }
+    await _audioService.addSongToQueue(song);
+    notifyListeners();
+  }
+
+  /// Reorder upcoming songs
+  Future<void> reorderUpcoming(int oldUpcomingIndex, int newUpcomingIndex) async {
+    final baseIndex = currentIndex + 1;
+    final actualOld = baseIndex + oldUpcomingIndex;
+    final actualNew = baseIndex + newUpcomingIndex;
+    await _audioService.reorderQueue(actualOld, actualNew);
+    notifyListeners();
+  }
+
+  /// Remove an upcoming song from queue
+  Future<void> removeUpcoming(int upcomingIndex) async {
+    final actualIndex = currentIndex + 1 + upcomingIndex;
+    await _audioService.removeSongFromQueue(actualIndex);
+    notifyListeners();
+  }
+
+  /// Clear all upcoming songs from queue
+  Future<void> clearUpcomingQueue() async {
+    await _audioService.clearUpcomingQueue();
+    notifyListeners();
+  }
+
+  /// Skip directly to a song in the queue by its index
+  Future<void> skipToQueueItem(int index) async {
+    await _audioService.seekToIndex(index);
+    notifyListeners();
   }
 
   /// Toggle play/pause state

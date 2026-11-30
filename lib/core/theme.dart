@@ -16,11 +16,13 @@ class DynamicsTheme {
   static const Color borderGray = Color(0xFF4D4D4D);
   static const Color lightBorder = Color(0xFF7C7C7C);
   static const Color separator = Color(0xFFB3B3B3);
+  static const Color divider = Color(0xFF2A2A2A);
 
   // Typography Colors
   static const Color textBase = Color(0xFFFFFFFF);
   static const Color textMuted = Color(0xFFB3B3B3);
   static const Color textSecondary = Color(0xFFCBCBCB);
+  static const Color textSubtle = Color(0xFF7C7C7C);
   static const Color textLight = Color(0xFFFDFDFD);
 
   // Semantic Colors
