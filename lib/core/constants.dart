@@ -25,6 +25,9 @@ class DynamicsConstants {
   static const String defaultUserBio = 'Living in Dynamics 🎧';
   static const int minListeningSecondsForPlayCount = 30;
 
+  // --- SPECIAL PLAYLIST IDS ---
+  static const String likedSongsPlaylistId = 'liked_songs';
+
   // --- SUPPORTED AUDIO EXTENSIONS ---
   static const List<String> supportedAudioExtensions = [
     'mp3',

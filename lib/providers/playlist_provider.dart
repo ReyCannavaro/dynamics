@@ -1,4 +1,7 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/playlist.dart';
 import '../models/song.dart';
@@ -62,21 +65,77 @@ class PlaylistProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Rename or update description of a playlist
-  Future<void> updatePlaylist(String playlistId, {required String name, String? description}) async {
+  /// Rename, update description, or change cover of a playlist
+  Future<void> updatePlaylist(
+    String playlistId, {
+    String? name,
+    String? description,
+    String? coverPath,
+    bool clearCoverPath = false,
+  }) async {
     final index = _playlists.indexWhere((p) => p.id == playlistId);
     if (index == -1) return;
 
     final current = _playlists[index];
     final updated = current.copyWith(
-      name: name.trim().isNotEmpty ? name.trim() : current.name,
+      name: (name != null && name.trim().isNotEmpty) ? name.trim() : current.name,
       description: description ?? current.description,
+      coverPath: coverPath,
+      clearCoverPath: clearCoverPath,
       updatedAt: DateTime.now(),
     );
 
     await _storage.savePlaylist(updated);
     _playlists[index] = updated;
     notifyListeners();
+  }
+
+  /// Pick an image file from the device gallery and save as playlist cover
+  Future<bool> pickAndSetPlaylistCover(String playlistId) async {
+    try {
+      final pickedFiles = await FilePicker.pickFiles(
+        type: FileType.image,
+      );
+
+      if (pickedFiles.isNotEmpty) {
+        final pickedPath = pickedFiles.first.path;
+        if (pickedPath != null) {
+          final appDocDir = await getApplicationDocumentsDirectory();
+          final ext = pickedPath.contains('.') ? pickedPath.split('.').last : 'jpg';
+          final savedImageFile = File('${appDocDir.path}/playlist_cover_${playlistId}_${DateTime.now().millisecondsSinceEpoch}.$ext');
+          await File(pickedPath).copy(savedImageFile.path);
+
+          await updatePlaylist(
+            playlistId,
+            coverPath: savedImageFile.path,
+          );
+          return true;
+        }
+      }
+    } catch (e) {
+      debugPrint('Error picking playlist cover: $e');
+    }
+    return false;
+  }
+
+  /// Remove custom cover image from a playlist
+  Future<void> removePlaylistCover(String playlistId) async {
+    final index = _playlists.indexWhere((p) => p.id == playlistId);
+    if (index == -1) return;
+
+    final current = _playlists[index];
+    if (current.coverPath != null) {
+      try {
+        final file = File(current.coverPath!);
+        if (file.existsSync()) {
+          await file.delete();
+        }
+      } catch (e) {
+        debugPrint('Error deleting playlist cover file: $e');
+      }
+    }
+
+    await updatePlaylist(playlistId, clearCoverPath: true);
   }
 
   /// Add a song to a playlist
