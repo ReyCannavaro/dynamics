@@ -65,8 +65,10 @@ def get_ffmpeg_path():
 
 
 def clean_filename(name: str) -> str:
-    """Removes invalid filesystem characters."""
-    return re.sub(r'[\\/*?:"<>|]', '', name).strip()
+    """Removes invalid filesystem characters and prevents hidden files (leading dots) on Android/Linux."""
+    cleaned = re.sub(r'[\\/*?:"<>|]', '', name).strip()
+    # Avoid creating hidden files on Android/Unix (e.g. '.Feast - Song.mp3')
+    return cleaned.lstrip('.')
 
 
 def parse_video_title(raw_title: str):
