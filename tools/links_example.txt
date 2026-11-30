@@ -1,0 +1,9 @@
+# Contoh daftar link YouTube untuk didownload
+# Format baris:
+# URL
+# atau
+# URL | Nama Artis | Judul Lagu | Nama Album
+#
+# Contoh:
+# https://www.youtube.com/watch?v=dQw4w9WgXcQ | Rick Astley | Never Gonna Give You Up | Whenever You Need Somebody
+# https://youtu.be/sample123
