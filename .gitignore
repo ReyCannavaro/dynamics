@@ -47,3 +47,4 @@ app.*.map.json
 
 # Downloaded music folder
 /downloaded_music/
+*.zip
