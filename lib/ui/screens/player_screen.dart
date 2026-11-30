@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 import '../../core/theme.dart';
 import '../../models/song.dart';
 import '../../providers/player_provider.dart';
+import '../widgets/add_to_playlist_sheet.dart';
 import '../widgets/album_art_image.dart';
 import 'lyrics_screen.dart';
+import 'queue_screen.dart';
 
 /// Full-screen Spotify-styled Now Playing player screen
 class PlayerScreen extends StatefulWidget {
@@ -126,15 +128,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           icon: const Icon(Icons.more_vert_rounded, size: 22),
           color: DynamicsTheme.textBase,
           splashRadius: 22,
-          onPressed: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('${song.title} (${song.formattedDuration})'),
-                duration: const Duration(seconds: 1),
-                backgroundColor: DynamicsTheme.darkSurface,
-              ),
-            );
-          },
+          onPressed: () => AddToPlaylistSheet.show(context, song),
         ),
       ],
     );
@@ -173,6 +167,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ],
           ),
+        ),
+        IconButton(
+          icon: const Icon(
+            Icons.playlist_add_rounded,
+            color: DynamicsTheme.textBase,
+            size: 26,
+          ),
+          splashRadius: 24,
+          onPressed: () => AddToPlaylistSheet.show(context, song),
         ),
         IconButton(
           icon: Icon(
@@ -340,38 +343,77 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ],
         ),
-        // Lyrics shortcut button (opens Stage 6 Karaoke view)
-        InkWell(
-          borderRadius: DynamicsTheme.radiusCard,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => LyricsScreen(song: song),
-              ),
-            );
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: DynamicsTheme.midDark,
-              borderRadius: DynamicsTheme.radiusBadge,
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.lyrics_outlined, size: 14, color: DynamicsTheme.spotifyGreen),
-                SizedBox(width: 6),
-                Text(
-                  'LYRICS',
-                  style: TextStyle(
-                    color: DynamicsTheme.spotifyGreen,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
+        Row(
+          children: [
+            // Queue button
+            InkWell(
+              borderRadius: DynamicsTheme.radiusCard,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const QueueScreen(),
                   ),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: DynamicsTheme.midDark,
+                  borderRadius: DynamicsTheme.radiusBadge,
                 ),
-              ],
+                child: const Row(
+                  children: [
+                    Icon(Icons.queue_music_rounded, size: 14, color: DynamicsTheme.spotifyGreen),
+                    SizedBox(width: 6),
+                    Text(
+                      'QUEUE',
+                      style: TextStyle(
+                        color: DynamicsTheme.spotifyGreen,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
+            const SizedBox(width: 8),
+
+            // Lyrics shortcut button (opens Stage 6 Karaoke view)
+            InkWell(
+              borderRadius: DynamicsTheme.radiusCard,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => LyricsScreen(song: song),
+                  ),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: DynamicsTheme.midDark,
+                  borderRadius: DynamicsTheme.radiusBadge,
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.lyrics_outlined, size: 14, color: DynamicsTheme.spotifyGreen),
+                    SizedBox(width: 6),
+                    Text(
+                      'LYRICS',
+                      style: TextStyle(
+                        color: DynamicsTheme.spotifyGreen,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'core/theme.dart';
 import 'providers/library_provider.dart';
 import 'providers/player_provider.dart';
+import 'providers/playlist_provider.dart';
 import 'providers/profile_provider.dart';
 import 'services/audio_player_service.dart';
 import 'services/storage_service.dart';
@@ -40,6 +41,7 @@ class DynamicsApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => LibraryProvider()),
         ChangeNotifierProvider(create: (_) => PlayerProvider()),
         ChangeNotifierProvider(create: (_) => ProfileProvider()),
+        ChangeNotifierProvider(create: (_) => PlaylistProvider()),
       ],
       child: MaterialApp(
         title: 'Dynamics',

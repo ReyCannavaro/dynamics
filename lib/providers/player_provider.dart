@@ -21,7 +21,34 @@ class PlayerProvider extends ChangeNotifier {
   Song? get currentSong => _currentSong;
 
   List<Song> _queue = [];
-  List<Song> get queue => List.unmodifiable(_queue);
+  List<Song> get queue => _audioService.currentQueue.isNotEmpty ? _audioService.currentQueue : _queue;
+  int get currentIndex => _audioService.player.currentIndex ?? 0;
+
+  String _contextTitle = 'Library';
+  String get contextTitle => _contextTitle;
+
+  final List<Song> _userCustomQueue = [];
+  List<Song> get userQueue => List.unmodifiable(_userCustomQueue);
+
+  /// Upcoming tracks from the active playlist / context
+  List<Song> get upcomingContextQueue {
+    final q = queue;
+    final startIndex = currentIndex + 1 + _userCustomQueue.length;
+    if (startIndex >= q.length || startIndex < 0) {
+      return [];
+    }
+    return q.sublist(startIndex);
+  }
+
+  /// All upcoming tracks (prioritized user queue first, then context playlist)
+  List<Song> get upcomingQueue {
+    final q = queue;
+    final idx = currentIndex;
+    if (idx + 1 < q.length) {
+      return q.sublist(idx + 1);
+    }
+    return [];
+  }
 
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
@@ -101,6 +128,15 @@ class PlayerProvider extends ChangeNotifier {
     } else {
       _currentSong = null;
     }
+
+    // If the newly active track matches the user custom queue, consume it!
+    if (_userCustomQueue.isNotEmpty && _currentSong != null) {
+      final userIdx = _userCustomQueue.indexWhere((s) => s.id == _currentSong!.id);
+      if (userIdx >= 0) {
+        _userCustomQueue.removeRange(0, userIdx + 1);
+      }
+    }
+
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
     _position = Duration.zero;
@@ -145,10 +181,16 @@ class PlayerProvider extends ChangeNotifier {
   // ==========================================
 
   /// Play a specific song. If [contextQueue] is provided, replaces current queue with it.
-  Future<void> playSong(Song song, {List<Song>? contextQueue}) async {
+  Future<void> playSong(
+    Song song, {
+    List<Song>? contextQueue,
+    String? contextTitle,
+  }) async {
     final targetQueue = contextQueue ?? [song];
     final initialIndex = targetQueue.indexWhere((s) => s.id == song.id);
 
+    _contextTitle = contextTitle ?? 'Library';
+    _userCustomQueue.clear();
     _queue = List.from(targetQueue);
     _currentSong = song;
     _milestoneCounted = false;
@@ -160,6 +202,93 @@ class PlayerProvider extends ChangeNotifier {
       initialIndex: initialIndex >= 0 ? initialIndex : 0,
       autoPlay: true,
     );
+  }
+
+  /// Play an entire queue of songs starting at [initialIndex]
+  Future<void> playQueue(
+    List<Song> songs, {
+    int initialIndex = 0,
+    String? contextTitle,
+  }) async {
+    if (songs.isEmpty) return;
+    final validIndex = initialIndex.clamp(0, songs.length - 1);
+    final initialSong = songs[validIndex];
+    await playSong(initialSong, contextQueue: songs, contextTitle: contextTitle);
+  }
+
+  /// Insert song to play immediately after the current song (top of prioritized user queue)
+  Future<void> playNext(Song song) async {
+    if (_currentSong == null) {
+      await playSong(song, contextTitle: 'Queue');
+      return;
+    }
+    final targetIndex = currentIndex + 1;
+    _userCustomQueue.insert(0, song);
+    await _audioService.insertSongAt(targetIndex, song);
+    notifyListeners();
+  }
+
+  /// Add song to the prioritized user queue (plays before upcoming playlist songs)
+  Future<void> addToQueue(Song song) async {
+    if (_currentSong == null) {
+      await playSong(song, contextTitle: 'Queue');
+      return;
+    }
+    // Insert after any existing user custom queue items, but ahead of playlist tracks
+    final targetIndex = currentIndex + 1 + _userCustomQueue.length;
+    _userCustomQueue.add(song);
+    await _audioService.insertSongAt(targetIndex, song);
+    notifyListeners();
+  }
+
+  /// Reorder upcoming songs
+  Future<void> reorderUpcoming(int oldUpcomingIndex, int newUpcomingIndex) async {
+    final baseIndex = currentIndex + 1;
+    final actualOld = baseIndex + oldUpcomingIndex;
+    final actualNew = baseIndex + newUpcomingIndex;
+
+    // Sync _userCustomQueue if reordering falls inside user queue
+    if (oldUpcomingIndex < _userCustomQueue.length && newUpcomingIndex < _userCustomQueue.length) {
+      final song = _userCustomQueue.removeAt(oldUpcomingIndex);
+      _userCustomQueue.insert(newUpcomingIndex, song);
+    }
+
+    await _audioService.reorderQueue(actualOld, actualNew);
+    notifyListeners();
+  }
+
+  /// Remove an upcoming song from queue
+  Future<void> removeUpcoming(int upcomingIndex) async {
+    if (upcomingIndex < _userCustomQueue.length) {
+      _userCustomQueue.removeAt(upcomingIndex);
+    }
+    final actualIndex = currentIndex + 1 + upcomingIndex;
+    await _audioService.removeSongFromQueue(actualIndex);
+    notifyListeners();
+  }
+
+  /// Clear all prioritized user custom queue songs (playlist songs remain untouched)
+  Future<void> clearUserQueue() async {
+    final count = _userCustomQueue.length;
+    for (int i = 0; i < count; i++) {
+      final actualIndex = currentIndex + 1;
+      await _audioService.removeSongFromQueue(actualIndex);
+    }
+    _userCustomQueue.clear();
+    notifyListeners();
+  }
+
+  /// Clear all upcoming songs from queue (both user queue and playlist)
+  Future<void> clearUpcomingQueue() async {
+    _userCustomQueue.clear();
+    await _audioService.clearUpcomingQueue();
+    notifyListeners();
+  }
+
+  /// Skip directly to a song in the queue by its index
+  Future<void> skipToQueueItem(int index) async {
+    await _audioService.seekToIndex(index);
+    notifyListeners();
   }
 
   /// Toggle play/pause state

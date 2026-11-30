@@ -1,14 +1,78 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
+import '../../models/song.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/playlist_provider.dart';
 import '../../providers/profile_provider.dart';
+import '../widgets/album_art_image.dart';
 import '../widgets/pill_button.dart';
+import 'playlist_detail_screen.dart';
 
 /// Personalized Offline User Profile and Dynamics Wrapped Statistics Screen
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
+
+  void _showAvatarOptions(BuildContext context, ProfileProvider profileProvider) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: DynamicsTheme.darkSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: DynamicsTheme.borderGray,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Profile Picture',
+                style: TextStyle(
+                  color: DynamicsTheme.textBase,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                leading: const Icon(Icons.photo_library_rounded, color: DynamicsTheme.spotifyGreen),
+                title: const Text('Choose from Gallery', style: TextStyle(color: DynamicsTheme.textBase, fontWeight: FontWeight.w600)),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await profileProvider.pickAndSetAvatar();
+                },
+              ),
+              if (profileProvider.avatarPath != null)
+                ListTile(
+                  leading: const Icon(Icons.delete_outline_rounded, color: DynamicsTheme.negativeRed),
+                  title: const Text('Remove Photo', style: TextStyle(color: DynamicsTheme.negativeRed, fontWeight: FontWeight.w600)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    await profileProvider.removeAvatar();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   void _showEditProfileDialog(BuildContext context, ProfileProvider profileProvider) {
     final nameController = TextEditingController(text: profileProvider.displayName);
@@ -99,6 +163,8 @@ class ProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final profileProvider = context.watch<ProfileProvider>();
     final playerProvider = context.watch<PlayerProvider>();
+    final playlistProvider = context.watch<PlaylistProvider?>();
+    final library = context.watch<LibraryProvider?>();
 
     return Scaffold(
       backgroundColor: DynamicsTheme.nearBlack,
@@ -113,20 +179,53 @@ class ProfileScreen extends StatelessWidget {
               // User Header Section
               Row(
                 children: [
-                  Container(
-                    width: 76,
-                    height: 76,
-                    decoration: BoxDecoration(
-                      color: DynamicsTheme.midDark,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: DynamicsTheme.spotifyGreen, width: 2.0),
-                    ),
-                    child: const Center(
-                      child: Icon(
-                        Icons.person_rounded,
-                        size: 42,
-                        color: DynamicsTheme.spotifyGreen,
-                      ),
+                  GestureDetector(
+                    onTap: () => _showAvatarOptions(context, profileProvider),
+                    child: Stack(
+                      children: [
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            color: DynamicsTheme.midDark,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: DynamicsTheme.spotifyGreen, width: 2.0),
+                          ),
+                          child: ClipOval(
+                            child: (profileProvider.avatarPath != null && File(profileProvider.avatarPath!).existsSync())
+                                ? Image.file(
+                                    File(profileProvider.avatarPath!),
+                                    width: 80,
+                                    height: 80,
+                                    fit: BoxFit.cover,
+                                  )
+                                : const Center(
+                                    child: Icon(
+                                      Icons.person_rounded,
+                                      size: 44,
+                                      color: DynamicsTheme.spotifyGreen,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 0,
+                          right: 0,
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: const BoxDecoration(
+                              color: DynamicsTheme.spotifyGreen,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.camera_alt_rounded,
+                              size: 14,
+                              color: DynamicsTheme.nearBlack,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -286,7 +385,7 @@ class ProfileScreen extends StatelessWidget {
                   return Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: () => playerProvider.playSong(song, contextQueue: profileProvider.topTracks),
+                      onTap: () => playerProvider.playSong(song, contextQueue: profileProvider.topTracks, contextTitle: 'Top Tracks'),
                       borderRadius: DynamicsTheme.radiusCard,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
@@ -351,6 +450,144 @@ class ProfileScreen extends StatelessWidget {
                 }),
 
               const SizedBox(height: 32),
+
+              // "MY PLAYLISTS" Section Header
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.queue_music_rounded, color: DynamicsTheme.spotifyGreen, size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'MY PLAYLISTS',
+                        style: TextStyle(
+                          color: DynamicsTheme.textBase,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (playlistProvider != null && playlistProvider.playlists.isNotEmpty)
+                    Text(
+                      '${playlistProvider.playlists.length} ${playlistProvider.playlists.length == 1 ? 'playlist' : 'playlists'}',
+                      style: const TextStyle(
+                        color: DynamicsTheme.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Playlists Content
+              if (playlistProvider == null || playlistProvider.playlists.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0),
+                  decoration: BoxDecoration(
+                    color: DynamicsTheme.darkSurface,
+                    borderRadius: DynamicsTheme.radiusCard,
+                  ),
+                  child: const Center(
+                    child: Column(
+                      children: [
+                        Icon(Icons.queue_music_rounded, color: DynamicsTheme.textMuted, size: 36),
+                        SizedBox(height: 10),
+                        Text(
+                          'No Playlists Yet',
+                          style: TextStyle(
+                            color: DynamicsTheme.textBase,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'Create custom offline playlists to see them here.',
+                          style: TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                ...playlistProvider.playlists.map((playlist) {
+                  // Find first song with cover art in this playlist
+                  Song? firstSongWithArt;
+                  if (library != null) {
+                    final songMap = {for (final s in library.songs) s.id: s};
+                    for (final songId in playlist.songIds) {
+                      final s = songMap[songId];
+                      if (s != null && s.coverArtBytes != null && s.coverArtBytes!.isNotEmpty) {
+                        firstSongWithArt = s;
+                        break;
+                      }
+                    }
+                  }
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8.0),
+                    decoration: BoxDecoration(
+                      color: DynamicsTheme.darkSurface,
+                      borderRadius: DynamicsTheme.radiusCard,
+                    ),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: firstSongWithArt != null
+                              ? AlbumArtImage(bytes: firstSongWithArt.coverArtBytes, size: 48)
+                              : Container(
+                                  color: DynamicsTheme.midDark,
+                                  child: const Icon(
+                                    Icons.queue_music_rounded,
+                                    color: DynamicsTheme.textMuted,
+                                    size: 24,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      title: Text(
+                        playlist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: DynamicsTheme.textBase,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Playlist • ${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
+                        style: const TextStyle(
+                          color: DynamicsTheme.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        color: DynamicsTheme.textMuted,
+                        size: 20,
+                      ),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                }),
+
+              const SizedBox(height: 24),
 
               // Offline Privacy & Security Badge
               Container(

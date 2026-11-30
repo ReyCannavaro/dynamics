@@ -1,4 +1,7 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/song.dart';
 import '../models/user_profile.dart';
@@ -59,6 +62,60 @@ class ProfileProvider extends ChangeNotifier {
       avatarPath: avatarPath ?? _profile.avatarPath,
     );
 
+    _profile = updated;
+    if (_storageService.isInitialized) {
+      await _storageService.saveUserProfile(updated);
+    }
+    notifyListeners();
+  }
+
+  /// Picks an image file using file_picker, saves it to app documents directory, and updates profile avatar
+  Future<bool> pickAndSetAvatar() async {
+    try {
+      final pickedFiles = await FilePicker.pickFiles(
+        type: FileType.image,
+      );
+
+      if (pickedFiles.isNotEmpty) {
+        final pickedPath = pickedFiles.first.path;
+        if (pickedPath != null) {
+          final appDocDir = await getApplicationDocumentsDirectory();
+          final ext = pickedPath.contains('.') ? pickedPath.split('.').last : 'jpg';
+          final savedImageFile = File('${appDocDir.path}/profile_avatar_${DateTime.now().millisecondsSinceEpoch}.$ext');
+          await File(pickedPath).copy(savedImageFile.path);
+
+          await updateProfile(
+            displayName: _profile.displayName,
+            bio: _profile.bio,
+            avatarPath: savedImageFile.path,
+          );
+          return true;
+        }
+      }
+    } catch (e) {
+      debugPrint('Error picking avatar image: $e');
+    }
+    return false;
+  }
+
+  /// Removes custom avatar and reverts to default initials/icon
+  Future<void> removeAvatar() async {
+    if (_profile.avatarPath != null) {
+      try {
+        final file = File(_profile.avatarPath!);
+        if (file.existsSync()) {
+          file.deleteSync();
+        }
+      } catch (e) {
+        debugPrint('Error deleting avatar file: $e');
+      }
+    }
+    final updated = UserProfile(
+      displayName: _profile.displayName,
+      bio: _profile.bio,
+      avatarPath: null,
+      totalListeningSeconds: _profile.totalListeningSeconds,
+    );
     _profile = updated;
     if (_storageService.isInitialized) {
       await _storageService.saveUserProfile(updated);

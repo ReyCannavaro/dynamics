@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
 import '../../core/theme.dart';
 import '../../models/song.dart';
+import '../../providers/player_provider.dart';
+import 'add_to_playlist_sheet.dart';
 import 'album_art_image.dart';
 
 /// Spotify-styled song row with thumbnail, title, artist, active playback indicator, and options menu
@@ -11,6 +15,7 @@ class SongTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onToggleFavorite;
   final VoidCallback? onDelete;
+  final VoidCallback? onRemoveFromPlaylist;
 
   const SongTile({
     super.key,
@@ -20,6 +25,7 @@ class SongTile extends StatelessWidget {
     required this.onTap,
     this.onToggleFavorite,
     this.onDelete,
+    this.onRemoveFromPlaylist,
   });
 
   @override
@@ -108,11 +114,76 @@ class SongTile extends StatelessWidget {
                   borderRadius: DynamicsTheme.radiusCard,
                 ),
                 onSelected: (value) {
-                  if (value == 'delete') {
+                  if (value == 'play_next') {
+                    final player = Provider.of<PlayerProvider>(context, listen: false);
+                    player.playNext(song);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Playing next: "${song.title}"'),
+                        backgroundColor: DynamicsTheme.darkSurface,
+                        duration: const Duration(seconds: 1),
+                      ),
+                    );
+                  } else if (value == 'add_to_queue') {
+                    final player = Provider.of<PlayerProvider>(context, listen: false);
+                    player.addToQueue(song);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Added to queue: "${song.title}"'),
+                        backgroundColor: DynamicsTheme.darkSurface,
+                        duration: const Duration(seconds: 1),
+                      ),
+                    );
+                  } else if (value == 'playlist') {
+                    AddToPlaylistSheet.show(context, song);
+                  } else if (value == 'remove_from_playlist') {
+                    onRemoveFromPlaylist?.call();
+                  } else if (value == 'delete') {
                     onDelete?.call();
                   }
                 },
                 itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'play_next',
+                    child: Row(
+                      children: [
+                        Icon(Icons.playlist_play_rounded, color: DynamicsTheme.spotifyGreen, size: 20),
+                        SizedBox(width: 10),
+                        Text('Play next', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'add_to_queue',
+                    child: Row(
+                      children: [
+                        Icon(Icons.queue_music_rounded, color: DynamicsTheme.spotifyGreen, size: 20),
+                        SizedBox(width: 10),
+                        Text('Add to queue', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'playlist',
+                    child: Row(
+                      children: [
+                        Icon(Icons.playlist_add_rounded, color: DynamicsTheme.textMuted, size: 20),
+                        SizedBox(width: 10),
+                        Text('Add to playlist', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  if (onRemoveFromPlaylist != null)
+                    const PopupMenuItem(
+                      value: 'remove_from_playlist',
+                      child: Row(
+                        children: [
+                          Icon(Icons.playlist_remove_rounded, color: DynamicsTheme.negativeRed, size: 20),
+                          SizedBox(width: 10),
+                          Text('Remove from playlist', style: TextStyle(color: DynamicsTheme.negativeRed, fontSize: 13)),
+                        ],
+                      ),
+                    ),
                   PopupMenuItem(
                     value: 'info',
                     child: Row(
