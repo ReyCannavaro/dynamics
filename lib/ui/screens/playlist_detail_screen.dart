@@ -257,7 +257,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                                   color: player.isShuffle ? DynamicsTheme.spotifyGreen : DynamicsTheme.textMuted,
                                   onPressed: () {
                                     final shuffled = List<Song>.from(songs)..shuffle(Random());
-                                    player.playQueue(shuffled);
+                                    player.playQueue(shuffled, contextTitle: playlist.name);
                                   },
                                 ),
                                 const Spacer(),
@@ -265,7 +265,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                                 // Big Spotify Green Play Button
                                 GestureDetector(
                                   onTap: () {
-                                    player.playQueue(songs, initialIndex: 0);
+                                    player.playQueue(songs, initialIndex: 0, contextTitle: playlist.name);
                                   },
                                   child: Container(
                                     width: 52,
@@ -342,7 +342,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                             isCurrent: isCurrent,
                             isPlaying: isCurrent && player.isPlaying,
                             onTap: () {
-                              player.playSong(song, contextQueue: songs);
+                              player.playSong(song, contextQueue: songs, contextTitle: playlist.name);
                             },
                             onToggleFavorite: () {
                               libraryProvider.toggleFavorite(song.id);

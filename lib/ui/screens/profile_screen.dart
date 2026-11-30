@@ -385,7 +385,7 @@ class ProfileScreen extends StatelessWidget {
                   return Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: () => playerProvider.playSong(song, contextQueue: profileProvider.topTracks),
+                      onTap: () => playerProvider.playSong(song, contextQueue: profileProvider.topTracks, contextTitle: 'Top Tracks'),
                       borderRadius: DynamicsTheme.radiusCard,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),

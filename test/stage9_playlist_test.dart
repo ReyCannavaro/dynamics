@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dynamics/models/playlist.dart';
 import 'package:dynamics/models/song.dart';
+import 'package:dynamics/providers/player_provider.dart';
 import 'package:dynamics/providers/playlist_provider.dart';
 import 'package:dynamics/services/storage_service.dart';
 
@@ -164,6 +165,19 @@ void main() {
       final fetchedProfile = storage.getUserProfile();
       expect(fetchedProfile.avatarPath, '/data/user/0/com.dynamics/app_flutter/avatar.jpg');
       expect(fetchedProfile.displayName, initialProfile.displayName);
+    });
+  });
+
+  group('Queue Priority & Context Playback Tests', () {
+    test('PlayerProvider initializes with proper queue defaults', () {
+      final player = PlayerProvider(storageService: storage);
+
+      expect(player.contextTitle, 'Library');
+      expect(player.userQueue, isEmpty);
+      expect(player.upcomingContextQueue, isEmpty);
+      expect(player.upcomingQueue, isEmpty);
+
+      player.dispose();
     });
   });
 }

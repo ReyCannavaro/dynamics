@@ -302,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       song: song,
                       isCurrent: isCurrent,
                       isPlaying: player.isPlaying,
-                      onTap: () => player.playSong(song, contextQueue: library.songs),
+                      onTap: () => player.playSong(song, contextQueue: library.songs, contextTitle: 'Library'),
                       onToggleFavorite: () => library.toggleFavorite(song.id),
                       onDelete: () => library.deleteSong(song.id),
                     );

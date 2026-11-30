@@ -6,6 +6,7 @@ import '../../providers/player_provider.dart';
 import '../widgets/mini_player.dart';
 import 'home_screen.dart';
 import 'search_screen.dart';
+import 'queue_screen.dart';
 import 'profile_screen.dart';
 import 'player_screen.dart';
 
@@ -23,6 +24,7 @@ class _MainScaffoldState extends State<MainScaffold> {
   final List<Widget> _screens = const [
     HomeScreen(),
     SearchScreen(),
+    QueueScreen(),
     ProfileScreen(),
   ];
 
@@ -107,6 +109,11 @@ class _MainScaffoldState extends State<MainScaffold> {
               icon: Icon(Icons.search_outlined),
               activeIcon: Icon(Icons.search_rounded),
               label: 'Search',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.queue_music_outlined),
+              activeIcon: Icon(Icons.queue_music_rounded),
+              label: 'Queue',
             ),
             BottomNavigationBarItem(
               icon: Icon(Icons.person_outline_rounded),

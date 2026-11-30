@@ -8,6 +8,8 @@ import 'package:dynamics/services/storage_service.dart';
 import 'package:dynamics/services/metadata_service.dart';
 import 'package:dynamics/providers/library_provider.dart';
 import 'package:dynamics/providers/player_provider.dart';
+import 'package:dynamics/providers/profile_provider.dart';
+import 'package:dynamics/providers/playlist_provider.dart';
 import 'package:dynamics/ui/widgets/pill_button.dart';
 import 'package:dynamics/ui/widgets/song_tile.dart';
 import 'package:dynamics/ui/widgets/mini_player.dart';
@@ -165,12 +167,16 @@ void main() {
         metadataService: MetadataService.instance,
       );
       final playerProvider = PlayerProvider(storageService: storage);
+      final profileProvider = ProfileProvider(storageService: storage);
+      final playlistProvider = PlaylistProvider(storage: storage);
 
       await tester.pumpWidget(
         MultiProvider(
           providers: [
             ChangeNotifierProvider.value(value: libraryProvider),
             ChangeNotifierProvider.value(value: playerProvider),
+            ChangeNotifierProvider.value(value: profileProvider),
+            ChangeNotifierProvider.value(value: playlistProvider),
           ],
           child: MaterialApp(
             theme: DynamicsTheme.themeData,
@@ -181,12 +187,18 @@ void main() {
 
       expect(find.text('Library'), findsOneWidget);
       expect(find.text('Search'), findsOneWidget);
+      expect(find.text('Queue'), findsOneWidget);
       expect(find.text('Profile'), findsOneWidget);
 
       // Tap Search tab
       await tester.tap(find.text('Search'));
       await tester.pump();
       expect(find.text('Search Your Library'), findsOneWidget);
+
+      // Tap Queue tab
+      await tester.tap(find.text('Queue'));
+      await tester.pump();
+      expect(find.text('Your Queue is Empty'), findsOneWidget);
 
       // Tap Profile tab
       await tester.tap(find.text('Profile'));

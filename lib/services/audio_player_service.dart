@@ -114,13 +114,19 @@ class AudioPlayerService {
     await _player.addAudioSource(source);
   }
 
+  /// Insert a single song at a specific index in the queue
+  Future<void> insertSongAt(int index, Song song) async {
+    final validIndex = index.clamp(0, _currentQueue.length);
+    _currentQueue.insert(validIndex, song);
+    final source = await _createAudioSource(song);
+    await _player.insertAudioSource(validIndex, source);
+  }
+
   /// Insert a single song to play immediately after the current song
   Future<void> insertSongNext(Song song) async {
     final currentIndex = _player.currentIndex ?? 0;
     final targetIndex = (_currentQueue.isEmpty) ? 0 : (currentIndex + 1).clamp(0, _currentQueue.length);
-    _currentQueue.insert(targetIndex, song);
-    final source = await _createAudioSource(song);
-    await _player.insertAudioSource(targetIndex, source);
+    await insertSongAt(targetIndex, song);
   }
 
   /// Reorders a song within the active queue from [oldIndex] to [newIndex]

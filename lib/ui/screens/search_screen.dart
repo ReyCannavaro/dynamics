@@ -122,7 +122,7 @@ class _SearchScreenState extends State<SearchScreen> {
                               song: song,
                               isCurrent: isCurrent,
                               isPlaying: player.isPlaying,
-                              onTap: () => player.playSong(song, contextQueue: library.songs),
+                              onTap: () => player.playSong(song, contextQueue: library.songs, contextTitle: 'Search'),
                               onToggleFavorite: () => library.toggleFavorite(song.id),
                               onDelete: () => library.deleteSong(song.id),
                             );
