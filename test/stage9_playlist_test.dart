@@ -34,6 +34,7 @@ void main() {
         id: 'pl_1',
         name: 'Chill Vibes',
         description: 'Best chill music',
+        coverPath: '/data/user/0/com.dynamics/app_flutter/playlist_1.jpg',
         songIds: ['song_1', 'song_2'],
         createdAt: now,
         updatedAt: now,
@@ -41,6 +42,7 @@ void main() {
 
       expect(playlist.id, 'pl_1');
       expect(playlist.name, 'Chill Vibes');
+      expect(playlist.coverPath, '/data/user/0/com.dynamics/app_flutter/playlist_1.jpg');
       expect(playlist.songCount, 2);
       expect(playlist.containsSong('song_1'), true);
       expect(playlist.containsSong('song_3'), false);
@@ -50,6 +52,7 @@ void main() {
       expect(fromMap.id, playlist.id);
       expect(fromMap.name, playlist.name);
       expect(fromMap.description, playlist.description);
+      expect(fromMap.coverPath, playlist.coverPath);
       expect(fromMap.songIds, ['song_1', 'song_2']);
     });
 
@@ -62,12 +65,17 @@ void main() {
 
       final updated = playlist.copyWith(
         name: 'V2',
+        coverPath: '/covers/c1.jpg',
         songIds: ['song_1', 'song_2'],
       );
 
       expect(updated.id, 'pl_1');
       expect(updated.name, 'V2');
+      expect(updated.coverPath, '/covers/c1.jpg');
       expect(updated.songIds, ['song_1', 'song_2']);
+
+      final cleared = updated.copyWith(clearCoverPath: true);
+      expect(cleared.coverPath, isNull);
       expect(updated.songCount, 2);
     });
   });

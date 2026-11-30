@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../widgets/song_tile.dart';
+import 'player_screen.dart';
 
 /// Instant Search and Filter Screen for local Dynamics library
 class SearchScreen extends StatefulWidget {
@@ -16,6 +17,26 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _searchController = TextEditingController();
+
+  void _openFullPlayer(BuildContext context) {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        pageBuilder: (context, animation, secondaryAnimation) => const PlayerScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final tween = Tween<Offset>(
+            begin: const Offset(0.0, 1.0),
+            end: Offset.zero,
+          ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+          return SlideTransition(
+            position: animation.drive(tween),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -122,7 +143,13 @@ class _SearchScreenState extends State<SearchScreen> {
                               song: song,
                               isCurrent: isCurrent,
                               isPlaying: player.isPlaying,
-                              onTap: () => player.playSong(song, contextQueue: library.songs, contextTitle: 'Search'),
+                              onTap: () {
+                                if (isCurrent) {
+                                  _openFullPlayer(context);
+                                } else {
+                                  player.playSong(song, contextQueue: library.songs, contextTitle: 'Search');
+                                }
+                              },
                               onToggleFavorite: () => library.toggleFavorite(song.id),
                               onDelete: () => library.deleteSong(song.id),
                             );

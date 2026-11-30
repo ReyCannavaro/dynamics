@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants.dart';
 import '../../core/theme.dart';
 import '../../models/song.dart';
 import '../../providers/library_provider.dart';
@@ -10,6 +12,7 @@ import '../widgets/album_art_image.dart';
 import '../widgets/dynamics_logo.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/song_tile.dart';
+import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
 
 enum HomeFilter {
@@ -29,6 +32,26 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   HomeFilter _currentFilter = HomeFilter.all;
+
+  void _openFullPlayer(BuildContext context) {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        pageBuilder: (context, animation, secondaryAnimation) => const PlayerScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final tween = Tween<Offset>(
+            begin: const Offset(0.0, 1.0),
+            end: Offset.zero,
+          ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+          return SlideTransition(
+            position: animation.drive(tween),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
 
   void _showCreatePlaylistDialog(BuildContext context) {
     final textController = TextEditingController();
@@ -302,7 +325,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       song: song,
                       isCurrent: isCurrent,
                       isPlaying: player.isPlaying,
-                      onTap: () => player.playSong(song, contextQueue: library.songs, contextTitle: 'Library'),
+                      onTap: () {
+                        if (isCurrent) {
+                          _openFullPlayer(context);
+                        } else {
+                          player.playSong(song, contextQueue: library.songs, contextTitle: 'Library');
+                        }
+                      },
                       onToggleFavorite: () => library.toggleFavorite(song.id),
                       onDelete: () => library.deleteSong(song.id),
                     );
@@ -327,8 +356,9 @@ class _HomeScreenState extends State<HomeScreen> {
     List<Song> allSongs,
   ) {
     final playlists = playlistProvider?.playlists ?? [];
+    final favSongs = allSongs.where((s) => s.isFavorite).toList();
 
-    if (playlists.isEmpty) {
+    if (playlists.isEmpty && favSongs.isEmpty) {
       return SliverFillRemaining(
         hasScrollBody: false,
         child: Center(
@@ -361,7 +391,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Organize your favorite local songs into custom offline playlists without duplicating files.',
+                  'Organize your favorite local songs into custom offline playlists or like songs to see them here.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: DynamicsTheme.textMuted,
@@ -384,11 +414,72 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final songMap = {for (final s in allSongs) s.id: s};
+    final hasLikedSongs = favSongs.isNotEmpty;
+    final totalItemCount = (hasLikedSongs ? 1 : 0) + playlists.length;
 
     return SliverList(
       delegate: SliverChildBuilderDelegate(
         (context, index) {
-          final playlist = playlists[index];
+          // Render Liked Songs system playlist at top
+          if (hasLikedSongs && index == 0) {
+            return ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF450AF5), Color(0xFF8E8EE5)],
+                    ),
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      Icons.favorite_rounded,
+                      color: Colors.white,
+                      size: 26,
+                    ),
+                  ),
+                ),
+              ),
+              title: const Text(
+                'Liked Songs',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: DynamicsTheme.textBase,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                ),
+              ),
+              subtitle: Text(
+                'Playlist • ${favSongs.length} ${favSongs.length == 1 ? 'song' : 'songs'}',
+                style: const TextStyle(
+                  color: DynamicsTheme.textMuted,
+                  fontSize: 13,
+                ),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right_rounded,
+                color: DynamicsTheme.textMuted,
+              ),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const PlaylistDetailScreen(
+                      playlistId: DynamicsConstants.likedSongsPlaylistId,
+                    ),
+                  ),
+                );
+              },
+            );
+          }
+
+          final playlistIndex = hasLikedSongs ? index - 1 : index;
+          final playlist = playlists[playlistIndex];
 
           // Find first song with cover art in this playlist
           Song? firstSongWithArt;
@@ -400,6 +491,8 @@ class _HomeScreenState extends State<HomeScreen> {
             }
           }
 
+          final hasCustomCover = playlist.coverPath != null && File(playlist.coverPath!).existsSync();
+
           return ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
             leading: ClipRRect(
@@ -407,16 +500,23 @@ class _HomeScreenState extends State<HomeScreen> {
               child: SizedBox(
                 width: 52,
                 height: 52,
-                child: firstSongWithArt != null
-                    ? AlbumArtImage(bytes: firstSongWithArt.coverArtBytes, size: 52)
-                    : Container(
-                        color: DynamicsTheme.midDark,
-                        child: const Icon(
-                          Icons.queue_music_rounded,
-                          color: DynamicsTheme.textMuted,
-                          size: 26,
-                        ),
-                      ),
+                child: hasCustomCover
+                    ? Image.file(
+                        File(playlist.coverPath!),
+                        width: 52,
+                        height: 52,
+                        fit: BoxFit.cover,
+                      )
+                    : firstSongWithArt != null
+                        ? AlbumArtImage(bytes: firstSongWithArt.coverArtBytes, size: 52)
+                        : Container(
+                            color: DynamicsTheme.midDark,
+                            child: const Icon(
+                              Icons.queue_music_rounded,
+                              color: DynamicsTheme.textMuted,
+                              size: 26,
+                            ),
+                          ),
               ),
             ),
             title: Text(
@@ -449,7 +549,7 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           );
         },
-        childCount: playlists.length,
+        childCount: totalItemCount,
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants.dart';
 import '../../core/theme.dart';
 import '../../models/song.dart';
 import '../../providers/library_provider.dart';
@@ -10,11 +11,32 @@ import '../../providers/playlist_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../widgets/album_art_image.dart';
 import '../widgets/pill_button.dart';
+import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
 
 /// Personalized Offline User Profile and Dynamics Wrapped Statistics Screen
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
+
+  void _openFullPlayer(BuildContext context) {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        pageBuilder: (context, animation, secondaryAnimation) => const PlayerScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final tween = Tween<Offset>(
+            begin: const Offset(0.0, 1.0),
+            end: Offset.zero,
+          ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+          return SlideTransition(
+            position: animation.drive(tween),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
 
   void _showAvatarOptions(BuildContext context, ProfileProvider profileProvider) {
     showModalBottomSheet(
@@ -385,7 +407,13 @@ class ProfileScreen extends StatelessWidget {
                   return Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: () => playerProvider.playSong(song, contextQueue: profileProvider.topTracks, contextTitle: 'Top Tracks'),
+                      onTap: () {
+                        if (isCurrent) {
+                          _openFullPlayer(context);
+                        } else {
+                          playerProvider.playSong(song, contextQueue: profileProvider.topTracks, contextTitle: 'Top Tracks');
+                        }
+                      },
                       borderRadius: DynamicsTheme.radiusCard,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
@@ -484,7 +512,7 @@ class ProfileScreen extends StatelessWidget {
               const SizedBox(height: 12),
 
               // Playlists Content
-              if (playlistProvider == null || playlistProvider.playlists.isEmpty)
+              if ((playlistProvider == null || playlistProvider.playlists.isEmpty) && profileProvider.totalFavorites == 0)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0),
@@ -507,29 +535,17 @@ class ProfileScreen extends StatelessWidget {
                         ),
                         SizedBox(height: 4),
                         Text(
-                          'Create custom offline playlists to see them here.',
+                          'Create custom offline playlists or like songs to see them here.',
                           style: TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
                         ),
                       ],
                     ),
                   ),
                 )
-              else
-                ...playlistProvider.playlists.map((playlist) {
-                  // Find first song with cover art in this playlist
-                  Song? firstSongWithArt;
-                  if (library != null) {
-                    final songMap = {for (final s in library.songs) s.id: s};
-                    for (final songId in playlist.songIds) {
-                      final s = songMap[songId];
-                      if (s != null && s.coverArtBytes != null && s.coverArtBytes!.isNotEmpty) {
-                        firstSongWithArt = s;
-                        break;
-                      }
-                    }
-                  }
-
-                  return Container(
+              else ...[
+                // Pinned Liked Songs Card
+                if (profileProvider.totalFavorites > 0)
+                  Container(
                     margin: const EdgeInsets.only(bottom: 8.0),
                     decoration: BoxDecoration(
                       color: DynamicsTheme.darkSurface,
@@ -539,33 +555,37 @@ class ProfileScreen extends StatelessWidget {
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
                       leading: ClipRRect(
                         borderRadius: BorderRadius.circular(6),
-                        child: SizedBox(
+                        child: Container(
                           width: 48,
                           height: 48,
-                          child: firstSongWithArt != null
-                              ? AlbumArtImage(bytes: firstSongWithArt.coverArtBytes, size: 48)
-                              : Container(
-                                  color: DynamicsTheme.midDark,
-                                  child: const Icon(
-                                    Icons.queue_music_rounded,
-                                    color: DynamicsTheme.textMuted,
-                                    size: 24,
-                                  ),
-                                ),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF450AF5), Color(0xFF8E8EE5)],
+                            ),
+                          ),
+                          child: const Center(
+                            child: Icon(
+                              Icons.favorite_rounded,
+                              color: Colors.white,
+                              size: 22,
+                            ),
+                          ),
                         ),
                       ),
-                      title: Text(
-                        playlist.name,
+                      title: const Text(
+                        'Liked Songs',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: DynamicsTheme.textBase,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w700,
                           fontSize: 14,
                         ),
                       ),
                       subtitle: Text(
-                        'Playlist • ${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
+                        'Playlist • ${profileProvider.totalFavorites} ${profileProvider.totalFavorites == 1 ? 'song' : 'songs'}',
                         style: const TextStyle(
                           color: DynamicsTheme.textMuted,
                           fontSize: 12,
@@ -579,13 +599,97 @@ class ProfileScreen extends StatelessWidget {
                       onTap: () {
                         Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
+                            builder: (_) => const PlaylistDetailScreen(
+                              playlistId: DynamicsConstants.likedSongsPlaylistId,
+                            ),
                           ),
                         );
                       },
                     ),
-                  );
-                }),
+                  ),
+
+                if (playlistProvider != null)
+                  ...playlistProvider.playlists.map((playlist) {
+                    // Find first song with cover art in this playlist
+                    Song? firstSongWithArt;
+                    if (library != null) {
+                      final songMap = {for (final s in library.songs) s.id: s};
+                      for (final songId in playlist.songIds) {
+                        final s = songMap[songId];
+                        if (s != null && s.coverArtBytes != null && s.coverArtBytes!.isNotEmpty) {
+                          firstSongWithArt = s;
+                          break;
+                        }
+                      }
+                    }
+
+                    final hasCustomCover = playlist.coverPath != null && File(playlist.coverPath!).existsSync();
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8.0),
+                      decoration: BoxDecoration(
+                        color: DynamicsTheme.darkSurface,
+                        borderRadius: DynamicsTheme.radiusCard,
+                      ),
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: hasCustomCover
+                                ? Image.file(
+                                    File(playlist.coverPath!),
+                                    width: 48,
+                                    height: 48,
+                                    fit: BoxFit.cover,
+                                  )
+                                : firstSongWithArt != null
+                                    ? AlbumArtImage(bytes: firstSongWithArt.coverArtBytes, size: 48)
+                                    : Container(
+                                        color: DynamicsTheme.midDark,
+                                        child: const Icon(
+                                          Icons.queue_music_rounded,
+                                          color: DynamicsTheme.textMuted,
+                                          size: 24,
+                                        ),
+                                      ),
+                          ),
+                        ),
+                        title: Text(
+                          playlist.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: DynamicsTheme.textBase,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Playlist • ${playlist.songCount} ${playlist.songCount == 1 ? 'song' : 'songs'}',
+                          style: const TextStyle(
+                            color: DynamicsTheme.textMuted,
+                            fontSize: 12,
+                          ),
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: DynamicsTheme.textMuted,
+                          size: 20,
+                        ),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  }),
+              ],
 
               const SizedBox(height: 24),
 

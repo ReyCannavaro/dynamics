@@ -5,6 +5,7 @@ class Playlist {
   final String id;
   final String name;
   final String description;
+  final String? coverPath;
   final List<String> songIds;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -13,6 +14,7 @@ class Playlist {
     required this.id,
     required this.name,
     this.description = '',
+    this.coverPath,
     List<String>? songIds,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -28,6 +30,8 @@ class Playlist {
     String? id,
     String? name,
     String? description,
+    String? coverPath,
+    bool clearCoverPath = false,
     List<String>? songIds,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -36,6 +40,7 @@ class Playlist {
       id: id ?? this.id,
       name: name ?? this.name,
       description: description ?? this.description,
+      coverPath: clearCoverPath ? null : (coverPath ?? this.coverPath),
       songIds: songIds ?? this.songIds,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? DateTime.now(),
@@ -47,6 +52,7 @@ class Playlist {
       'id': id,
       'name': name,
       'description': description,
+      'coverPath': coverPath,
       'songIds': songIds,
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
@@ -58,6 +64,7 @@ class Playlist {
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString() ?? 'Untitled Playlist',
       description: map['description']?.toString() ?? '',
+      coverPath: map['coverPath']?.toString(),
       songIds: (map['songIds'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
       createdAt: map['createdAt'] != null ? DateTime.tryParse(map['createdAt'].toString()) ?? DateTime.now() : DateTime.now(),
       updatedAt: map['updatedAt'] != null ? DateTime.tryParse(map['updatedAt'].toString()) ?? DateTime.now() : DateTime.now(),
