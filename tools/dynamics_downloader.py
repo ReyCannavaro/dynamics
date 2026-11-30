@@ -133,13 +133,17 @@ def resolve_spotify_track(url: str):
             print("  ⚠️ Could not parse track title from Spotify data.")
             return None
 
+        # Clean search query so hyphens (e.g. "Lama-Lama") don't act as YouTube boolean NOT operator
+        clean_search_title = re.sub(r'-(?=[a-zA-Z0-9])', ' ', title)
+        clean_search_artist = re.sub(r'-(?=[a-zA-Z0-9])', ' ', artist)
+
         return {
             'title': title,
             'artist': artist,
             'album': album,
             'year': year,
             'cover_url': cover_url,
-            'search_target': f"ytsearch1:{artist} - {title} audio",
+            'search_target': f"ytsearch1:{clean_search_artist} {clean_search_title} audio",
         }
     except Exception as e:
         print(f"  ❌ Error fetching Spotify track: {e}")
@@ -262,8 +266,22 @@ def download_and_tag(
     with yt_dlp.YoutubeDL(ydl_info_opts) as ydl:
         try:
             info = ydl.extract_info(target_download_url, download=False)
-            if 'entries' in info and info['entries']:
-                info = info['entries'][0]
+            if 'entries' in info:
+                if info['entries']:
+                    info = info['entries'][0]
+                else:
+                    # Fallback query if zero entries returned (strip punctuation and "audio" keyword)
+                    clean_kw = re.sub(r'[^a-zA-Z0-9\s]', ' ', target_download_url.replace('ytsearch1:', '')).strip()
+                    clean_kw_no_audio = re.sub(r'\baudio\b', '', clean_kw, flags=re.IGNORECASE).strip()
+                    fallback_query = f"ytsearch1:{clean_kw_no_audio}"
+                    print(f"  🔄 Retrying search with sanitized query: {fallback_query}")
+                    fallback_info = ydl.extract_info(fallback_query, download=False)
+                    if 'entries' in fallback_info and fallback_info['entries']:
+                        info = fallback_info['entries'][0]
+                        target_download_url = fallback_query
+                    else:
+                        print("  ❌ No search results found on YouTube.")
+                        return None
         except Exception as e:
             print(f"  ❌ Error fetching audio source: {e}")
             return None
