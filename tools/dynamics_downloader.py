@@ -305,6 +305,11 @@ def download_and_tag(
     print(f"  💿 Album  : {final_album}")
     print(f"  📁 Output : {mp3_file_path.name}")
 
+    # Skip if file already exists with valid size (> 500 KB)
+    if mp3_file_path.exists() and mp3_file_path.stat().st_size > 500 * 1024:
+        print(f"  ⏩ Sudah pernah di-download, skipping: {mp3_file_path.name}")
+        return str(mp3_file_path)
+
     # Configure yt-dlp download
     temp_template = str(out_path / f"{filename}.%(ext)s")
     ydl_opts = {
