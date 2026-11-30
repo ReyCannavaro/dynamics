@@ -8,7 +8,7 @@ import 'providers/player_provider.dart';
 import 'providers/profile_provider.dart';
 import 'services/audio_player_service.dart';
 import 'services/storage_service.dart';
-import 'ui/screens/main_scaffold.dart';
+import 'ui/screens/splash_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,7 +45,7 @@ class DynamicsApp extends StatelessWidget {
         title: 'Dynamics',
         debugShowCheckedModeBanner: false,
         theme: DynamicsTheme.themeData,
-        home: const MainScaffold(),
+        home: const SplashScreen(),
       ),
     );
   }

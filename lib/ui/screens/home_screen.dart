@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
+import '../widgets/dynamics_logo.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/song_tile.dart';
 
@@ -31,15 +32,7 @@ class HomeScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Dynamics',
-                          style: TextStyle(
-                            color: DynamicsTheme.textBase,
-                            fontSize: 26,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.5,
-                          ),
-                        ),
+                        const DynamicsLogo(fontSize: 28),
                         // Loading indicator if importing
                         if (library.isLoading)
                           const SizedBox(

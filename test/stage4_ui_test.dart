@@ -154,7 +154,7 @@ void main() {
       );
 
       expect(find.text('Your Library is Empty'), findsOneWidget);
-      expect(find.text('Dynamics'), findsOneWidget);
+      expect(find.text('dynamics'), findsOneWidget);
       expect(find.text('IMPORT FILES'), findsOneWidget);
       expect(find.text('IMPORT FOLDER'), findsOneWidget);
     });
