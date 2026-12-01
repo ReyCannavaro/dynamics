@@ -7,7 +7,7 @@
 **Dynamics** is an ad-free Cloud & Offline Android music player built with **Flutter**, backed by **Cloudflare R2 + D1** for audio streaming and **Hive** for permanent offline playback.
 
 <p align="left">
-  <a href="https://github.com/ReyCannavaro/dynamics/releases/latest/download/dynamics-release.apk">
+  <a href="https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk">
     <img src="https://img.shields.io/badge/Download_APK-Android_Release-1ED760?style=for-the-badge&logo=android&logoColor=121212" alt="Download Android APK" />
   </a>
   &nbsp;
@@ -16,7 +16,7 @@
   </a>
 </p>
 
-> Direct download: **[dynamics-release.apk](https://github.com/ReyCannavaro/dynamics/releases/latest/download/dynamics-release.apk)** · View all builds on **[Releases](https://github.com/ReyCannavaro/dynamics/releases/latest)**
+> Direct download: **[app-release.apk](https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk)** · View all builds on **[Releases](https://github.com/ReyCannavaro/dynamics/releases/latest)**
 
 ---
 
