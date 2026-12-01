@@ -546,11 +546,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
               shape: BoxShape.circle,
             ),
             child: Center(
-              child: Icon(
-                player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: Colors.black,
-                size: 36,
-              ),
+              child: (player.isBuffering && !player.isPlaying)
+                  ? const SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.6,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.black),
+                      ),
+                    )
+                  : Icon(
+                      player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      color: Colors.black,
+                      size: 36,
+                    ),
             ),
           ),
         ),

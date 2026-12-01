@@ -7,6 +7,7 @@ import 'album_art_image.dart';
 class MiniPlayer extends StatelessWidget {
   final Song song;
   final bool isPlaying;
+  final bool isBuffering;
   final double progress;
   final VoidCallback onTap;
   final VoidCallback onPlayPause;
@@ -17,6 +18,7 @@ class MiniPlayer extends StatelessWidget {
     super.key,
     required this.song,
     required this.isPlaying,
+    this.isBuffering = false,
     required this.progress,
     required this.onTap,
     required this.onPlayPause,
@@ -105,11 +107,20 @@ class MiniPlayer extends StatelessWidget {
                           shape: BoxShape.circle,
                         ),
                         child: Center(
-                          child: Icon(
-                            isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                            color: Colors.black,
-                            size: 22,
-                          ),
+                          child: (isBuffering && !isPlaying)
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(Colors.black),
+                                  ),
+                                )
+                              : Icon(
+                                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                  color: Colors.black,
+                                  size: 22,
+                                ),
                         ),
                       ),
                     ),

@@ -78,6 +78,75 @@ function formatTrackRow(row, origin) {
   };
 }
 
+function extractLrclibText(record) {
+  if (!record || typeof record !== "object") return null;
+  const synced = typeof record.syncedLyrics === "string" ? record.syncedLyrics.trim() : "";
+  if (synced) return synced;
+  const plain = typeof record.plainLyrics === "string" ? record.plainLyrics.trim() : "";
+  return plain || null;
+}
+
+async function fetchEdgeLrclibLyrics({ title, artist, album, durationSec }) {
+  const headers = {
+    "User-Agent": "Dynamics/1.0.2 (Cloudflare Worker Lyrics Proxy)",
+    Accept: "application/json",
+  };
+  const cleanTitle = (title || "").replace(/\s*[\(\[][^)\]]*(official|lyric|audio|video|mv|hd|remaster|live|feat\.?|ft\.?)[^)\]]*[\)\]]/gi, "").trim();
+  const primaryArtist = (artist || "").split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0].trim();
+
+  const tryGet = async (paramsObj) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(paramsObj)) {
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        qs.set(k, String(v).trim());
+      }
+    }
+    try {
+      const resp = await fetch(`https://lrclib.net/api/get?${qs.toString()}`, { headers });
+      if (!resp.ok) return null;
+      return extractLrclibText(await resp.json());
+    } catch {
+      return null;
+    }
+  };
+
+  // 1. Exact /get
+  let lyrics = await tryGet({
+    track_name: title,
+    artist_name: artist,
+    album_name: album && album !== "Unknown Album" ? album : undefined,
+    duration: durationSec > 0 ? durationSec : undefined,
+  });
+  if (lyrics) return lyrics;
+
+  // 2. Relaxed /get without album/duration
+  lyrics = await tryGet({
+    track_name: cleanTitle || title,
+    artist_name: primaryArtist || artist,
+  });
+  if (lyrics) return lyrics;
+
+  // 3. Fallback /search
+  for (const qs of [
+    new URLSearchParams({ track_name: cleanTitle || title, ...(primaryArtist ? { artist_name: primaryArtist } : {}) }),
+    new URLSearchParams({ q: [cleanTitle || title, primaryArtist].filter(Boolean).join(" ") }),
+  ]) {
+    try {
+      const resp = await fetch(`https://lrclib.net/api/search?${qs.toString()}`, { headers });
+      if (!resp.ok) continue;
+      const list = await resp.json();
+      if (!Array.isArray(list)) continue;
+      const withSynced = list.find((item) => typeof item?.syncedLyrics === "string" && item.syncedLyrics.trim());
+      if (withSynced) return withSynced.syncedLyrics.trim();
+      const withPlain = list.find((item) => typeof item?.plainLyrics === "string" && item.plainLyrics.trim());
+      if (withPlain) return withPlain.plainLyrics.trim();
+    } catch {
+      // continue to next query
+    }
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -107,6 +176,48 @@ export default {
         const tracks = (results || []).map((row) => formatTrackRow(row, url.origin));
         console.log(JSON.stringify({ event: "list_tracks", count: tracks.length }));
         return jsonResponse({ ok: true, tracks });
+      }
+
+      // Fetch (and permanently cache in D1) synchronized lyrics via Cloudflare edge
+      if (pathname === "/api/lyrics" && request.method === "GET") {
+        const id = (url.searchParams.get("id") || "").trim();
+        let title = (url.searchParams.get("title") || "").trim();
+        let artist = (url.searchParams.get("artist") || "").trim();
+        let album = (url.searchParams.get("album") || "").trim();
+        let durationSec = Number(url.searchParams.get("durationSec") || 0) || 0;
+
+        if (id) {
+          const row = await env.DB.prepare(
+            "SELECT title, artist, album, duration_ms, lyrics FROM tracks WHERE id = ?"
+          )
+            .bind(id)
+            .first();
+          if (row) {
+            if (row.lyrics && String(row.lyrics).trim()) {
+              return jsonResponse({ ok: true, cached: true, lyrics: String(row.lyrics).trim() });
+            }
+            if (!title) title = row.title || "";
+            if (!artist) artist = row.artist || "";
+            if (!album) album = row.album || "";
+            if (!durationSec && row.duration_ms) durationSec = Math.round(row.duration_ms / 1000);
+          }
+        }
+
+        if (!title) {
+          return jsonError("Missing 'title' or known track 'id'", 400);
+        }
+
+        const lyrics = await fetchEdgeLrclibLyrics({ title, artist, album, durationSec });
+        if (!lyrics) {
+          return jsonResponse({ ok: false, lyrics: null }, 404);
+        }
+
+        if (id) {
+          await env.DB.prepare("UPDATE tracks SET lyrics = ? WHERE id = ?")
+            .bind(lyrics, id)
+            .run();
+        }
+        return jsonResponse({ ok: true, cached: false, lyrics });
       }
 
       // Upload track (supports multipart/form-data OR raw streaming body with X-Track-Meta base64 JSON)
