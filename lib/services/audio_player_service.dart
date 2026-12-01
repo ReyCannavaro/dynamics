@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -16,10 +17,32 @@ class AudioPlayerService {
     return _instance!;
   }
 
-  AudioPlayerService._internal();
+  AudioPlayerService._internal() {
+    if (isEqualizerSupported) {
+      _equalizer = AndroidEqualizer();
+      _player = AudioPlayer(
+        audioPipeline: AudioPipeline(
+          androidAudioEffects: [_equalizer!],
+        ),
+      );
+    } else {
+      _player = AudioPlayer();
+    }
+  }
 
-  final AudioPlayer _player = AudioPlayer();
+  AndroidEqualizer? _equalizer;
+  late final AudioPlayer _player;
   AudioPlayer get player => _player;
+
+  AudioPlayer? _outgoingPlayer;
+  Timer? _crossfadeTimer;
+  bool _isCrossfading = false;
+  bool get isCrossfading => _isCrossfading;
+
+  int _crossfadeSeconds = 0;
+  int get crossfadeSeconds => _crossfadeSeconds;
+
+  bool get isEqualizerSupported => !kIsWeb && Platform.isAndroid;
 
   List<Song> _currentQueue = [];
   List<Song> get currentQueue => List.unmodifiable(_currentQueue);
@@ -208,19 +231,167 @@ class AudioPlayerService {
 
   Future<void> play() => _player.play();
 
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await cancelCrossfade();
+    await _player.pause();
+  }
 
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    await cancelCrossfade();
+    await _player.stop();
+  }
 
   Future<void> seek(Duration position) => _player.seek(position);
 
-  Future<void> skipToNext() => _player.seekToNext();
+  Future<void> skipToNext() async {
+    await cancelCrossfade();
+    await _player.seekToNext();
+  }
 
-  Future<void> skipToPrevious() => _player.seekToPrevious();
+  Future<void> skipToPrevious() async {
+    await cancelCrossfade();
+    await _player.seekToPrevious();
+  }
+
+  void setCrossfadeSeconds(int seconds) {
+    _crossfadeSeconds = seconds.clamp(0, 12);
+    if (_crossfadeSeconds == 0 && _isCrossfading) {
+      cancelCrossfade();
+    }
+  }
+
+  Future<void> cancelCrossfade() async {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    if (_isCrossfading) {
+      _isCrossfading = false;
+      try {
+        await _outgoingPlayer?.stop();
+      } catch (_) {}
+      await setVolume(1.0);
+    }
+  }
+
+  /// Smoothly crossfades from the currently playing track to [nextIndex]
+  /// using an equal-power cos/sin curve while keeping lock-screen metadata on [_player].
+  Future<void> crossfadeToIndex(int nextIndex) async {
+    if (_isCrossfading || _crossfadeSeconds <= 0) return;
+    if (nextIndex < 0 || nextIndex >= _currentQueue.length) return;
+
+    final outgoingSong = currentSong;
+    if (outgoingSong == null) return;
+
+    _isCrossfading = true;
+    final outgoingPos = _player.position;
+    final totalMs = _crossfadeSeconds * 1000;
+
+    try {
+      _outgoingPlayer ??= AudioPlayer();
+      await _outgoingPlayer!.setAudioSource(
+        AudioSource.uri(Uri.file(outgoingSong.filePath)),
+        initialPosition: outgoingPos,
+      );
+      await _outgoingPlayer!.setVolume(1.0);
+      unawaited(_outgoingPlayer!.play());
+
+      await setVolume(0.0);
+      await _player.seek(Duration.zero, index: nextIndex);
+      if (!_player.playing) {
+        unawaited(_player.play());
+      }
+
+      final stopwatch = Stopwatch()..start();
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) async {
+        if (!_isCrossfading) {
+          timer.cancel();
+          return;
+        }
+        final t = (stopwatch.elapsedMilliseconds / totalMs).clamp(0.0, 1.0);
+        final outVol = math.cos(t * math.pi / 2);
+        final inVol = math.sin(t * math.pi / 2);
+
+        try {
+          await _outgoingPlayer?.setVolume(outVol);
+        } catch (_) {}
+        await setVolume(inVol);
+
+        if (t >= 1.0) {
+          timer.cancel();
+          _crossfadeTimer = null;
+          _isCrossfading = false;
+          try {
+            await _outgoingPlayer?.stop();
+          } catch (_) {}
+          await setVolume(1.0);
+        }
+      });
+    } catch (_) {
+      await cancelCrossfade();
+      try {
+        await _player.seek(Duration.zero, index: nextIndex);
+      } catch (_) {}
+    }
+  }
 
   Future<void> setShuffleMode(bool enabled) => _player.setShuffleModeEnabled(enabled);
 
   Future<void> setLoopMode(LoopMode mode) => _player.setLoopMode(mode);
+
+  Future<void> setVolume(double volume) async {
+    try {
+      await _player.setVolume(volume.clamp(0.0, 1.0));
+    } catch (_) {
+      // Safe no-op when native audio channel is unavailable (e.g. unit tests)
+    }
+  }
+
+  Future<void> setSpeed(double speed) async {
+    try {
+      await _player.setSpeed(speed.clamp(0.5, 2.5));
+    } catch (_) {
+      // Safe no-op when native audio channel is unavailable (e.g. unit tests)
+    }
+  }
+
+  Future<void> setEqualizerEnabled(bool enabled) async {
+    if (_equalizer == null) return;
+    try {
+      await _equalizer!.setEnabled(enabled);
+    } catch (_) {}
+  }
+
+  Future<AndroidEqualizerParameters?> getEqualizerParameters() async {
+    if (_equalizer == null) return null;
+    try {
+      return await _equalizer!.parameters;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setBandGain(int bandIndex, double gain) async {
+    if (_equalizer == null) return;
+    try {
+      final params = await _equalizer!.parameters;
+      if (bandIndex >= 0 && bandIndex < params.bands.length) {
+        final clamped = gain.clamp(params.minDecibels, params.maxDecibels).toDouble();
+        await params.bands[bandIndex].setGain(clamped);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> applyBandGains(List<double> gains) async {
+    if (_equalizer == null) return;
+    try {
+      final params = await _equalizer!.parameters;
+      final count = gains.length < params.bands.length ? gains.length : params.bands.length;
+      for (int i = 0; i < count; i++) {
+        final clamped = gains[i].clamp(params.minDecibels, params.maxDecibels).toDouble();
+        await params.bands[i].setGain(clamped);
+      }
+    } catch (_) {}
+  }
 
   // ==========================================
   // STREAMS & GETTERS
@@ -249,6 +420,8 @@ class AudioPlayerService {
 
   /// Disposes the underlying player resources
   Future<void> dispose() async {
+    await cancelCrossfade();
+    await _outgoingPlayer?.dispose();
     await _player.dispose();
   }
 }

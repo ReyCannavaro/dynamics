@@ -279,6 +279,60 @@ class StorageService {
     await _settingsBox.put(DynamicsConstants.keyRepeatMode, mode);
   }
 
+  bool getEqEnabled({bool defaultValue = false}) {
+    _checkInit();
+    return (_settingsBox.get(DynamicsConstants.keyEqEnabled) as bool?) ?? defaultValue;
+  }
+
+  Future<void> setEqEnabled(bool enabled) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyEqEnabled, enabled);
+  }
+
+  String getEqPreset({String defaultValue = 'Flat'}) {
+    _checkInit();
+    return (_settingsBox.get(DynamicsConstants.keyEqPreset) as String?) ?? defaultValue;
+  }
+
+  Future<void> setEqPreset(String preset) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyEqPreset, preset);
+  }
+
+  List<double> getEqBands() {
+    _checkInit();
+    final raw = _settingsBox.get(DynamicsConstants.keyEqBands);
+    if (raw is List) {
+      return raw.map((e) => (e as num).toDouble()).toList();
+    }
+    return const [0.0, 0.0, 0.0, 0.0, 0.0];
+  }
+
+  Future<void> setEqBands(List<double> gains) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyEqBands, gains);
+  }
+
+  double getPlaybackSpeed({double defaultValue = 1.0}) {
+    _checkInit();
+    return (_settingsBox.get(DynamicsConstants.keyPlaybackSpeed) as num?)?.toDouble() ?? defaultValue;
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyPlaybackSpeed, speed);
+  }
+
+  int getCrossfadeSeconds({int defaultValue = 0}) {
+    _checkInit();
+    return (_settingsBox.get(DynamicsConstants.keyCrossfadeSeconds) as int?) ?? defaultValue;
+  }
+
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyCrossfadeSeconds, seconds);
+  }
+
   // ==========================================
   // UTILITIES & CLEANUP
   // ==========================================

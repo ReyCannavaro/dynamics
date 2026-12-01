@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
 import '../../models/song.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
+import '../screens/artist_detail_screen.dart';
 import 'add_to_playlist_sheet.dart';
 import 'album_art_image.dart';
 
@@ -16,6 +19,8 @@ class SongTile extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
   final VoidCallback? onDelete;
   final VoidCallback? onRemoveFromPlaylist;
+  final VoidCallback? onAddToQueue;
+  final bool enableSwipeToQueue;
 
   const SongTile({
     super.key,
@@ -26,13 +31,31 @@ class SongTile extends StatelessWidget {
     this.onToggleFavorite,
     this.onDelete,
     this.onRemoveFromPlaylist,
+    this.onAddToQueue,
+    this.enableSwipeToQueue = true,
   });
+
+  void _triggerAddToQueue(BuildContext context) {
+    if (onAddToQueue != null) {
+      onAddToQueue!();
+    } else {
+      final player = Provider.of<PlayerProvider?>(context, listen: false);
+      player?.addToQueue(song);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Added to queue: "${song.title}"'),
+        backgroundColor: DynamicsTheme.darkSurface,
+        duration: const Duration(seconds: 1),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final titleColor = isCurrent ? DynamicsTheme.spotifyGreen : DynamicsTheme.textBase;
 
-    return Material(
+    final tileContent = Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
@@ -125,13 +148,12 @@ class SongTile extends StatelessWidget {
                       ),
                     );
                   } else if (value == 'add_to_queue') {
-                    final player = Provider.of<PlayerProvider>(context, listen: false);
-                    player.addToQueue(song);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Added to queue: "${song.title}"'),
-                        backgroundColor: DynamicsTheme.darkSurface,
-                        duration: const Duration(seconds: 1),
+                    _triggerAddToQueue(context);
+                  } else if (value == 'go_to_artist') {
+                    final primaryArtist = LibraryProvider.extractArtistNames(song.artist).first;
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ArtistDetailScreen(title: primaryArtist),
                       ),
                     );
                   } else if (value == 'playlist') {
@@ -173,6 +195,16 @@ class SongTile extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const PopupMenuItem(
+                    value: 'go_to_artist',
+                    child: Row(
+                      children: [
+                        Icon(Icons.person_search_rounded, color: DynamicsTheme.textMuted, size: 20),
+                        SizedBox(width: 10),
+                        Text('Go to artist', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                      ],
+                    ),
+                  ),
                   if (onRemoveFromPlaylist != null)
                     const PopupMenuItem(
                       value: 'remove_from_playlist',
@@ -210,6 +242,42 @@ class SongTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    final hasPlayer = onAddToQueue != null || Provider.of<PlayerProvider?>(context, listen: false) != null;
+    if (!enableSwipeToQueue || !hasPlayer) {
+      return tileContent;
+    }
+
+    return Dismissible(
+      key: ValueKey('swipe_queue_${song.id}'),
+      direction: DismissDirection.startToEnd,
+      dismissThresholds: const {DismissDirection.startToEnd: 0.25},
+      confirmDismiss: (_) async {
+        HapticFeedback.mediumImpact();
+        _triggerAddToQueue(context);
+        return false;
+      },
+      background: Container(
+        color: DynamicsTheme.spotifyGreen,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 20.0),
+        child: const Row(
+          children: [
+            Icon(Icons.queue_music_rounded, color: DynamicsTheme.nearBlack, size: 22),
+            SizedBox(width: 8),
+            Text(
+              'Add to queue',
+              style: TextStyle(
+                color: DynamicsTheme.nearBlack,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+      child: tileContent,
     );
   }
 }

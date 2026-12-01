@@ -9,8 +9,12 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
 import '../../providers/profile_provider.dart';
+import '../../services/backup_service.dart';
+import '../../services/storage_service.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/equalizer_sheet.dart';
 import '../widgets/pill_button.dart';
+import '../widgets/wrapped_share_card.dart';
 import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
 
@@ -292,18 +296,43 @@ class ProfileScreen extends StatelessWidget {
               const SizedBox(height: 28),
 
               // "Dynamics Wrapped" Section Header
-              const Row(
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Icon(Icons.auto_awesome_rounded, color: DynamicsTheme.spotifyGreen, size: 20),
-                  SizedBox(width: 8),
-                  Text(
-                    'DYNAMICS WRAPPED',
-                    style: TextStyle(
-                      color: DynamicsTheme.spotifyGreen,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.5,
-                    ),
+                  const Row(
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, color: DynamicsTheme.spotifyGreen, size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'DYNAMICS WRAPPED',
+                        style: TextStyle(
+                          color: DynamicsTheme.spotifyGreen,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  PillButton(
+                    label: 'Share Wrapped',
+                    icon: Icons.share_rounded,
+                    variant: PillButtonVariant.dark,
+                    fontSize: 10.5,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    onTap: () {
+                      WrappedShareDialog.show(
+                        context,
+                        WrappedShareCard(
+                          displayName: profileProvider.displayName,
+                          avatarPath: profileProvider.avatarPath,
+                          listeningTime: profileProvider.formattedListeningTime,
+                          totalSongs: profileProvider.totalSongs,
+                          topTracks: profileProvider.topTracks,
+                          allSongs: library?.songs ?? const [],
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -356,7 +385,61 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 16),
+
+              // Audio & Equalizer Quick Entry
+              Builder(
+                builder: (ctx) {
+                  final player = ctx.watch<PlayerProvider?>();
+                  if (player == null) return const SizedBox.shrink();
+                  return InkWell(
+                    borderRadius: DynamicsTheme.radiusCard,
+                    onTap: () => EqualizerSheet.show(ctx),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: DynamicsTheme.darkSurface,
+                        borderRadius: DynamicsTheme.radiusCard,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.graphic_eq_rounded,
+                            color: player.eqEnabled ? DynamicsTheme.spotifyGreen : DynamicsTheme.textMuted,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Audio, Equalizer & Crossfade',
+                                  style: TextStyle(
+                                    color: DynamicsTheme.textBase,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${player.eqEnabled ? player.eqPreset : 'EQ Off'} • ${player.playbackSpeed}x • Crossfade ${player.crossfadeSeconds == 0 ? 'Off' : '${player.crossfadeSeconds}s'}',
+                                  style: const TextStyle(
+                                    color: DynamicsTheme.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, color: DynamicsTheme.textMuted),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 24),
 
               // Top 5 Most Played Tracks
               Row(
@@ -692,6 +775,110 @@ class ProfileScreen extends StatelessWidget {
               ],
 
               const SizedBox(height: 24),
+
+              // Backup & Restore Section
+              const Row(
+                children: [
+                  Icon(Icons.save_alt_rounded, color: DynamicsTheme.spotifyGreen, size: 18),
+                  SizedBox(width: 8),
+                  Text(
+                    'LOCAL BACKUP',
+                    style: TextStyle(
+                      color: DynamicsTheme.textBase,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: DynamicsTheme.darkSurface,
+                  borderRadius: DynamicsTheme.radiusCard,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Export or restore your playlists, Liked Songs, and play counts as a portable .json file.',
+                      style: TextStyle(color: DynamicsTheme.textMuted, fontSize: 12, height: 1.35),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PillButton(
+                            label: 'Export Backup',
+                            icon: Icons.upload_file_rounded,
+                            variant: PillButtonVariant.dark,
+                            fontSize: 11,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            onTap: () async {
+                              try {
+                                await BackupService.instance.shareBackup(StorageService.instance);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Export failed: $e'),
+                                      backgroundColor: DynamicsTheme.negativeRed,
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: PillButton(
+                            label: 'Restore Backup',
+                            icon: Icons.download_rounded,
+                            variant: PillButtonVariant.primary,
+                            fontSize: 11,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            onTap: () async {
+                              try {
+                                final result = await BackupService.instance
+                                    .pickAndRestoreBackup(StorageService.instance);
+                                if (result == null) return;
+
+                                await library?.loadSongs();
+                                profileProvider.loadProfile();
+                                playlistProvider?.loadPlaylists();
+
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Restored ${result.playlistsRestored} playlists & ${result.songsMatched} tracks!',
+                                      ),
+                                      backgroundColor: DynamicsTheme.darkSurface,
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Restore failed: $e'),
+                                      backgroundColor: DynamicsTheme.negativeRed,
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
 
               // Offline Privacy & Security Badge
               Container(

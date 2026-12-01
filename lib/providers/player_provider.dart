@@ -69,6 +69,63 @@ class PlayerProvider extends ChangeNotifier {
   bool _milestoneCounted = false;
   int _lastAccumulatedSecond = 0;
 
+  // Sleep timer state
+  Timer? _sleepTimer;
+  Duration? _sleepRemaining;
+  Duration? get sleepRemaining => _sleepRemaining;
+  bool _stopAfterCurrentTrack = false;
+  bool get stopAfterCurrentTrack => _stopAfterCurrentTrack;
+  String? _sleepEndTrackId;
+  bool _isManualTrackChange = false;
+
+  bool get isSleepTimerActive => _sleepRemaining != null || _stopAfterCurrentTrack;
+
+  String get formattedSleepRemaining {
+    if (_stopAfterCurrentTrack) return 'End of track';
+    if (_sleepRemaining == null) return '';
+    return _formatDuration(_sleepRemaining!);
+  }
+
+  // Equalizer & Playback Speed state
+  static const Map<String, List<double>> eqPresets = {
+    'Flat': [0.0, 0.0, 0.0, 0.0, 0.0],
+    'Bass Boost': [6.0, 4.0, 0.0, 0.0, 1.0],
+    'Pop': [-1.5, 2.5, 4.5, 2.0, -1.0],
+    'Rock': [4.5, 2.0, -1.5, 3.0, 5.0],
+    'Acoustic': [3.0, 1.5, 2.0, 3.0, 2.5],
+    'Vocal': [-2.0, 1.0, 4.5, 3.5, 0.5],
+  };
+  static const List<String> defaultEqBandLabels = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'];
+  static const List<double> speedOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
+
+  double _playbackSpeed = 1.0;
+  double get playbackSpeed => _playbackSpeed;
+
+  bool _eqEnabled = false;
+  bool get eqEnabled => _eqEnabled;
+
+  String _eqPreset = 'Flat';
+  String get eqPreset => _eqPreset;
+
+  List<double> _eqBandGains = List<double>.from(eqPresets['Flat']!);
+  List<double> get eqBandGains => List.unmodifiable(_eqBandGains);
+
+  double _eqMinDb = -12.0;
+  double get eqMinDb => _eqMinDb;
+
+  double _eqMaxDb = 12.0;
+  double get eqMaxDb => _eqMaxDb;
+
+  List<String> _eqBandLabels = List<String>.from(defaultEqBandLabels);
+  List<String> get eqBandLabels => List.unmodifiable(_eqBandLabels);
+
+  bool get isEqualizerSupported => _audioService.isEqualizerSupported;
+
+  // Crossfade state
+  static const List<int> crossfadeOptions = [0, 2, 4, 6, 8, 10];
+  int _crossfadeSeconds = 0;
+  int get crossfadeSeconds => _crossfadeSeconds;
+
   PlayerProvider({
     AudioPlayerService? audioService,
     StorageService? storageService,
@@ -85,9 +142,43 @@ class PlayerProvider extends ChangeNotifier {
       _loopMode = LoopMode.values[loopIdx.clamp(0, LoopMode.values.length - 1)];
       _audioService.setShuffleMode(_isShuffle);
       _audioService.setLoopMode(_loopMode);
+
+      _playbackSpeed = _storageService.getPlaybackSpeed();
+      _eqEnabled = _storageService.getEqEnabled();
+      _eqPreset = _storageService.getEqPreset();
+      _crossfadeSeconds = _storageService.getCrossfadeSeconds();
+      _audioService.setCrossfadeSeconds(_crossfadeSeconds);
+      final savedBands = _storageService.getEqBands();
+      if (savedBands.length == 5) {
+        _eqBandGains = savedBands;
+      }
+      _restoreAudioEffects();
     }
 
     _listenToStreams();
+  }
+
+  Future<void> _restoreAudioEffects() async {
+    await _audioService.setSpeed(_playbackSpeed);
+    if (!isEqualizerSupported) return;
+
+    final params = await _audioService.getEqualizerParameters();
+    if (params != null) {
+      _eqMinDb = params.minDecibels;
+      _eqMaxDb = params.maxDecibels;
+      if (params.bands.isNotEmpty) {
+        _eqBandLabels = params.bands.map((b) {
+          final hz = b.centerFrequency.round();
+          return hz >= 1000 ? '${(hz / 1000).toStringAsFixed(1)}kHz' : '${hz}Hz';
+        }).toList();
+      }
+      if (_eqBandGains.length != params.bands.length) {
+        _eqBandGains = List<double>.filled(params.bands.length, 0.0);
+      }
+      await _audioService.setEqualizerEnabled(_eqEnabled);
+      await _audioService.applyBandGains(_eqBandGains);
+      notifyListeners();
+    }
   }
 
   void _listenToStreams() {
@@ -107,6 +198,12 @@ class PlayerProvider extends ChangeNotifier {
     _positionSub = _audioService.positionStream.listen((pos) {
       _position = pos;
       _handleListeningMilestone(pos);
+      if (shouldTriggerCrossfade(pos, _duration)) {
+        final nextIdx = computeNextIndexForCrossfade();
+        if (nextIdx != null) {
+          _audioService.crossfadeToIndex(nextIdx);
+        }
+      }
       notifyListeners();
     });
 
@@ -123,6 +220,7 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void _onTrackChanged(int? index) {
+    final previousSongId = _currentSong?.id;
     if (index != null && index >= 0 && index < _audioService.currentQueue.length) {
       _currentSong = _audioService.currentQueue[index];
     } else {
@@ -136,6 +234,16 @@ class PlayerProvider extends ChangeNotifier {
         _userCustomQueue.removeRange(0, userIdx + 1);
       }
     }
+
+    // Stop playback if "End of track" sleep timer was active and track changed naturally
+    if (_stopAfterCurrentTrack && !_isManualTrackChange && _sleepEndTrackId != null) {
+      if (_currentSong == null || _currentSong!.id != previousSongId || _currentSong!.id != _sleepEndTrackId) {
+        _stopAfterCurrentTrack = false;
+        _sleepEndTrackId = null;
+        _audioService.pause();
+      }
+    }
+    _isManualTrackChange = false;
 
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
@@ -174,6 +282,12 @@ class PlayerProvider extends ChangeNotifier {
         _storageService.incrementPlayCount(_currentSong!.id);
       }
     }
+    if (_stopAfterCurrentTrack) {
+      _stopAfterCurrentTrack = false;
+      _sleepEndTrackId = null;
+      _audioService.pause();
+      notifyListeners();
+    }
   }
 
   // ==========================================
@@ -195,8 +309,10 @@ class PlayerProvider extends ChangeNotifier {
     _currentSong = song;
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
+    _isManualTrackChange = true;
     notifyListeners();
 
+    await _audioService.setVolume(1.0);
     await _audioService.setPlaylist(
       targetQueue,
       initialIndex: initialIndex >= 0 ? initialIndex : 0,
@@ -287,6 +403,7 @@ class PlayerProvider extends ChangeNotifier {
 
   /// Skip directly to a song in the queue by its index
   Future<void> skipToQueueItem(int index) async {
+    _isManualTrackChange = true;
     await _audioService.seekToIndex(index);
     notifyListeners();
   }
@@ -296,19 +413,96 @@ class PlayerProvider extends ChangeNotifier {
     if (_isPlaying) {
       await _audioService.pause();
     } else {
+      await _audioService.setVolume(1.0);
       await _audioService.play();
     }
   }
 
-  Future<void> play() => _audioService.play();
+  Future<void> play() async {
+    await _audioService.setVolume(1.0);
+    await _audioService.play();
+  }
 
   Future<void> pause() => _audioService.pause();
 
-  Future<void> next() => _audioService.skipToNext();
+  Future<void> next() async {
+    _isManualTrackChange = true;
+    await _audioService.skipToNext();
+  }
 
-  Future<void> previous() => _audioService.skipToPrevious();
+  Future<void> previous() async {
+    _isManualTrackChange = true;
+    await _audioService.skipToPrevious();
+  }
 
   Future<void> seek(Duration position) => _audioService.seek(position);
+
+  // ==========================================
+  // SLEEP TIMER CONTROLS
+  // ==========================================
+
+  /// Starts a timed sleep timer with a smooth 5-second volume fade-out before pausing.
+  void setSleepTimer(Duration duration) {
+    _sleepTimer?.cancel();
+    _stopAfterCurrentTrack = false;
+    _sleepEndTrackId = null;
+
+    if (duration <= Duration.zero) {
+      _sleepRemaining = null;
+      _audioService.setVolume(1.0);
+      notifyListeners();
+      return;
+    }
+
+    _sleepRemaining = duration;
+    _audioService.setVolume(1.0);
+    notifyListeners();
+
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (_sleepRemaining == null) {
+        timer.cancel();
+        return;
+      }
+
+      final nextSeconds = _sleepRemaining!.inSeconds - 1;
+      if (nextSeconds <= 0) {
+        timer.cancel();
+        _sleepRemaining = null;
+        await _audioService.pause();
+        // Restore full volume immediately after pausing so next manual play works cleanly
+        await _audioService.setVolume(1.0);
+        notifyListeners();
+      } else {
+        _sleepRemaining = Duration(seconds: nextSeconds);
+        // Smooth fade-out during the final 5 seconds
+        if (nextSeconds <= 5) {
+          await _audioService.setVolume(nextSeconds / 5.0);
+        }
+        notifyListeners();
+      }
+    });
+  }
+
+  /// Configures the player to pause automatically once the current track ends.
+  void setSleepAtEndOfTrack() {
+    _sleepTimer?.cancel();
+    _sleepRemaining = null;
+    _stopAfterCurrentTrack = true;
+    _sleepEndTrackId = _currentSong?.id;
+    _audioService.setVolume(1.0);
+    notifyListeners();
+  }
+
+  /// Cancels any active sleep timer and restores full playback volume.
+  void cancelSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepRemaining = null;
+    _stopAfterCurrentTrack = false;
+    _sleepEndTrackId = null;
+    _audioService.setVolume(1.0);
+    notifyListeners();
+  }
 
   /// Toggle shuffle mode
   Future<void> toggleShuffle() async {
@@ -353,6 +547,130 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   // ==========================================
+  // EQUALIZER & PLAYBACK SPEED CONTROLS
+  // ==========================================
+
+  /// Sets playback speed (e.g. 0.75x to 2.0x) and persists it to settings.
+  Future<void> setPlaybackSpeed(double speed) async {
+    _playbackSpeed = speed.clamp(0.5, 2.5);
+    await _audioService.setSpeed(_playbackSpeed);
+    if (_storageService.isInitialized) {
+      await _storageService.setPlaybackSpeed(_playbackSpeed);
+    }
+    notifyListeners();
+  }
+
+  /// Enables or disables the hardware Android Equalizer.
+  Future<void> setEqEnabled(bool enabled) async {
+    _eqEnabled = enabled;
+    await _audioService.setEqualizerEnabled(enabled);
+    if (_storageService.isInitialized) {
+      await _storageService.setEqEnabled(enabled);
+    }
+    notifyListeners();
+  }
+
+  /// Applies a named equalizer preset (Flat, Bass Boost, Pop, Rock, Acoustic, Vocal).
+  Future<void> applyEqPreset(String presetName) async {
+    final presetGains = eqPresets[presetName];
+    if (presetGains == null) return;
+
+    _eqPreset = presetName;
+    _eqBandGains = List<double>.generate(
+      _eqBandGains.length,
+      (i) => i < presetGains.length
+          ? presetGains[i].clamp(_eqMinDb, _eqMaxDb).toDouble()
+          : 0.0,
+    );
+
+    if (!_eqEnabled && presetName != 'Flat') {
+      _eqEnabled = true;
+      await _audioService.setEqualizerEnabled(true);
+      if (_storageService.isInitialized) {
+        await _storageService.setEqEnabled(true);
+      }
+    }
+
+    await _audioService.applyBandGains(_eqBandGains);
+    if (_storageService.isInitialized) {
+      await _storageService.setEqPreset(_eqPreset);
+      await _storageService.setEqBands(_eqBandGains);
+    }
+    notifyListeners();
+  }
+
+  /// Adjusts an individual EQ band gain in decibels and marks preset as Custom.
+  Future<void> setEqBandGain(int bandIndex, double gain) async {
+    if (bandIndex < 0 || bandIndex >= _eqBandGains.length) return;
+
+    final clamped = gain.clamp(_eqMinDb, _eqMaxDb).toDouble();
+    final updated = List<double>.from(_eqBandGains);
+    updated[bandIndex] = clamped;
+
+    _eqBandGains = updated;
+    _eqPreset = 'Custom';
+
+    if (!_eqEnabled) {
+      _eqEnabled = true;
+      await _audioService.setEqualizerEnabled(true);
+      if (_storageService.isInitialized) {
+        await _storageService.setEqEnabled(true);
+      }
+    }
+
+    await _audioService.setBandGain(bandIndex, clamped);
+    if (_storageService.isInitialized) {
+      await _storageService.setEqPreset(_eqPreset);
+      await _storageService.setEqBands(_eqBandGains);
+    }
+    notifyListeners();
+  }
+
+  /// Resets EQ back to Flat (0 dB across all bands).
+  Future<void> resetEqualizer() => applyEqPreset('Flat');
+
+  // ==========================================
+  // CROSSFADE CONTROLS
+  // ==========================================
+
+  /// Sets crossfade duration in seconds (0 = Off) and persists it.
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    _crossfadeSeconds = seconds.clamp(0, 12);
+    _audioService.setCrossfadeSeconds(_crossfadeSeconds);
+    if (_storageService.isInitialized) {
+      await _storageService.setCrossfadeSeconds(_crossfadeSeconds);
+    }
+    notifyListeners();
+  }
+
+  /// Determines the next track index eligible for crossfading, or null if none.
+  int? computeNextIndexForCrossfade() {
+    final q = queue;
+    if (q.isEmpty) return null;
+    final idx = currentIndex;
+    if (idx + 1 < q.length) {
+      return idx + 1;
+    }
+    if (_loopMode == LoopMode.all && q.length > 1) {
+      return 0;
+    }
+    return null;
+  }
+
+  /// Returns true when active playback reaches the crossfade trigger window.
+  bool shouldTriggerCrossfade(Duration position, Duration duration) {
+    if (_crossfadeSeconds <= 0 || !_isPlaying) return false;
+    if (_loopMode == LoopMode.one || _stopAfterCurrentTrack) return false;
+    if (_audioService.isCrossfading) return false;
+    if (duration <= Duration(seconds: _crossfadeSeconds + 2)) return false;
+    final remaining = duration - position;
+    if (remaining.isNegative || remaining > Duration(seconds: _crossfadeSeconds)) {
+      return false;
+    }
+    return computeNextIndexForCrossfade() != null;
+  }
+
+  // ==========================================
   // PROGRESS & FORMATTING GETTERS
   // ==========================================
 
@@ -388,6 +706,7 @@ class PlayerProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _playerStateSub?.cancel();
     _positionSub?.cancel();
     _durationSub?.cancel();

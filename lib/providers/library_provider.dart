@@ -15,6 +15,38 @@ enum SortOption {
   favorites,
 }
 
+/// Aggregated artist/band summary built dynamically from imported songs.
+class ArtistSummary {
+  final String name;
+  final List<Song> songs;
+  final Uint8List? coverArtBytes;
+  final int totalDurationMs;
+
+  const ArtistSummary({
+    required this.name,
+    required this.songs,
+    required this.coverArtBytes,
+    required this.totalDurationMs,
+  });
+}
+
+/// Aggregated album summary built dynamically from imported songs.
+class AlbumSummary {
+  final String name;
+  final String artist;
+  final List<Song> songs;
+  final Uint8List? coverArtBytes;
+  final int totalDurationMs;
+
+  const AlbumSummary({
+    required this.name,
+    required this.artist,
+    required this.songs,
+    required this.coverArtBytes,
+    required this.totalDurationMs,
+  });
+}
+
 /// State management provider for song library, file importing, searching, and sorting
 class LibraryProvider extends ChangeNotifier {
   final StorageService _storageService;
@@ -199,5 +231,120 @@ class LibraryProvider extends ChangeNotifier {
   void setSortOption(SortOption option) {
     _sortOption = option;
     notifyListeners();
+  }
+
+  /// Splits collaborative artist strings (e.g. "Biru Baru, Feby Putri") into individual names.
+  static List<String> extractArtistNames(String rawArtist) {
+    final parts = rawArtist
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return parts.isEmpty ? const ['Unknown Artist'] : parts;
+  }
+
+  /// Formats cumulative millisecond duration concisely (e.g. "45 min" or "1 hr 15 min").
+  static String formatTotalRuntime(int totalMs) {
+    final totalSec = totalMs ~/ 1000;
+    final hours = totalSec ~/ 3600;
+    final minutes = (totalSec % 3600) ~/ 60;
+    final seconds = totalSec % 60;
+
+    if (hours > 0) {
+      return '$hours hr $minutes min';
+    }
+    if (minutes > 0) {
+      return seconds > 0 ? '$minutes min $seconds sec' : '$minutes min';
+    }
+    return '$seconds sec';
+  }
+
+  /// Groups all library songs by artist/band, sorted by track count then A-Z.
+  List<ArtistSummary> get artists {
+    final Map<String, String> canonicalNames = {};
+    final Map<String, List<Song>> grouped = {};
+
+    for (final song in _songs) {
+      final seenInSong = <String>{};
+      for (final name in extractArtistNames(song.artist)) {
+        final key = name.toLowerCase();
+        if (!seenInSong.add(key)) continue;
+        canonicalNames.putIfAbsent(key, () => name);
+        grouped.putIfAbsent(key, () => []).add(song);
+      }
+    }
+
+    final list = grouped.entries.map((entry) {
+      final songsList = entry.value..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final totalMs = songsList.fold<int>(0, (sum, s) => sum + s.durationMs);
+      final art = songsList.map((s) => s.coverArtBytes).firstWhere((b) => b != null && b.isNotEmpty, orElse: () => null);
+      return ArtistSummary(
+        name: canonicalNames[entry.key] ?? entry.key,
+        songs: List.unmodifiable(songsList),
+        coverArtBytes: art,
+        totalDurationMs: totalMs,
+      );
+    }).toList();
+
+    list.sort((a, b) {
+      final countCmp = b.songs.length.compareTo(a.songs.length);
+      return countCmp != 0 ? countCmp : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return list;
+  }
+
+  /// Groups all library songs by album, sorted by track count then A-Z.
+  List<AlbumSummary> get albums {
+    final Map<String, String> canonicalNames = {};
+    final Map<String, List<Song>> grouped = {};
+
+    for (final song in _songs) {
+      final albumName = song.album.trim().isNotEmpty ? song.album.trim() : 'Unknown Album';
+      final key = albumName.toLowerCase();
+      canonicalNames.putIfAbsent(key, () => albumName);
+      grouped.putIfAbsent(key, () => []).add(song);
+    }
+
+    final list = grouped.entries.map((entry) {
+      final songsList = entry.value..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final totalMs = songsList.fold<int>(0, (sum, s) => sum + s.durationMs);
+      final art = songsList.map((s) => s.coverArtBytes).firstWhere((b) => b != null && b.isNotEmpty, orElse: () => null);
+      final distinctArtists = songsList.map((s) => s.artist.trim()).toSet();
+      final artistLabel = distinctArtists.length == 1 ? distinctArtists.first : 'Various Artists';
+
+      return AlbumSummary(
+        name: canonicalNames[entry.key] ?? entry.key,
+        artist: artistLabel,
+        songs: List.unmodifiable(songsList),
+        coverArtBytes: art,
+        totalDurationMs: totalMs,
+      );
+    }).toList();
+
+    list.sort((a, b) {
+      final countCmp = b.songs.length.compareTo(a.songs.length);
+      return countCmp != 0 ? countCmp : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return list;
+  }
+
+  /// Returns all songs featuring [artistName] (case-insensitive).
+  List<Song> getSongsByArtist(String artistName) {
+    final target = artistName.trim().toLowerCase();
+    return _songs.where((s) {
+      return extractArtistNames(s.artist).any((a) => a.toLowerCase() == target) ||
+          s.artist.trim().toLowerCase() == target;
+    }).toList()
+      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+  }
+
+  /// Returns all songs belonging to [albumName] (case-insensitive).
+  List<Song> getSongsByAlbum(String albumName) {
+    final target = albumName.trim().toLowerCase();
+    return _songs.where((s) {
+      final album = s.album.trim().isNotEmpty ? s.album.trim() : 'Unknown Album';
+      return album.toLowerCase() == target;
+    }).toList()
+      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
   }
 }
