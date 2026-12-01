@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
 import '../../providers/player_provider.dart';
+import '../../services/audio_player_service.dart';
 import '../widgets/mini_player.dart';
 import 'home_screen.dart';
 import 'search_screen.dart';
@@ -20,6 +22,16 @@ class MainScaffold extends StatefulWidget {
 
 class _MainScaffoldState extends State<MainScaffold> {
   int _currentIndex = 0;
+  String? _lastShownPlaybackError;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(AudioPlayerService.instance.requestNotificationPermission());
+    });
+  }
 
   final List<Widget> _screens = const [
     HomeScreen(),
@@ -52,6 +64,36 @@ class _MainScaffoldState extends State<MainScaffold> {
   Widget build(BuildContext context) {
     final player = context.watch<PlayerProvider>();
     final currentSong = player.currentSong;
+    final playbackError = player.playbackError;
+
+    if (playbackError != null && playbackError != _lastShownPlaybackError) {
+      _lastShownPlaybackError = playbackError;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: DynamicsTheme.darkCard,
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                playbackError,
+                style: const TextStyle(color: DynamicsTheme.textBase),
+              ),
+              action: SnackBarAction(
+                label: 'Retry',
+                textColor: DynamicsTheme.spotifyGreen,
+                onPressed: () {
+                  player.clearPlaybackError();
+                  player.play();
+                },
+              ),
+            ),
+          );
+        player.clearPlaybackError();
+        _lastShownPlaybackError = null;
+      });
+    }
 
     return Scaffold(
       backgroundColor: DynamicsTheme.nearBlack,
@@ -72,6 +114,7 @@ class _MainScaffoldState extends State<MainScaffold> {
               child: MiniPlayer(
                 song: currentSong,
                 isPlaying: player.isPlaying,
+                isBuffering: player.isBuffering,
                 progress: player.progress,
                 onTap: _openFullPlayer,
                 onPlayPause: () => player.togglePlayPause(),

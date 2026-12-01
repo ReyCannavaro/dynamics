@@ -28,7 +28,12 @@ class AudioPlayerService {
     } else {
       _player = AudioPlayer();
     }
+    _playerIndexSub = _player.currentIndexStream.listen(_handlePlayerIndexChanged);
   }
+
+  /// Maximum tracks pushed into ExoPlayer / MediaSession IPC at once to stay
+  /// well under Android's 1 MB Binder transaction limit on large cloud catalogs.
+  static const int maxExoPlayerWindowSize = 25;
 
   AndroidEqualizer? _equalizer;
   late final AudioPlayer _player;
@@ -47,8 +52,48 @@ class AudioPlayerService {
   List<Song> _currentQueue = [];
   List<Song> get currentQueue => List.unmodifiable(_currentQueue);
 
+  int _windowStart = 0;
+  int _windowEnd = 0;
+  bool _isShiftingWindow = false;
+  bool _isExtendingWindow = false;
+  bool _desiredShuffleEnabled = false;
+  LoopMode _desiredLoopMode = LoopMode.off;
+
+  StreamSubscription<int?>? _playerIndexSub;
+  final StreamController<int?> _globalIndexController =
+      StreamController<int?>.broadcast();
+  int? _lastEmittedGlobalIndex;
+
   bool _isBackgroundInitialized = false;
   Directory? _artCacheDir;
+
+  /// Computes a bounded sliding window `[start, end)` around [anchorIndex]
+  /// so ExoPlayer and Android MediaSession only hold at most [maxWindowSize] items.
+  @visibleForTesting
+  static ({int start, int end}) computeWindowBounds(
+    int totalLength,
+    int anchorIndex, {
+    int maxWindowSize = maxExoPlayerWindowSize,
+  }) {
+    if (totalLength <= 0 || maxWindowSize <= 0) {
+      return (start: 0, end: 0);
+    }
+    if (totalLength <= maxWindowSize) {
+      return (start: 0, end: totalLength);
+    }
+    final clampedAnchor = anchorIndex.clamp(0, totalLength - 1);
+    final halfBefore = maxWindowSize ~/ 3;
+    int start = clampedAnchor - halfBefore;
+    int end = start + maxWindowSize;
+    if (start < 0) {
+      start = 0;
+      end = maxWindowSize;
+    } else if (end > totalLength) {
+      end = totalLength;
+      start = math.max(0, end - maxWindowSize);
+    }
+    return (start: start, end: end);
+  }
 
   /// Initializes the audio service and background notifications
   Future<void> init() async {
@@ -65,9 +110,6 @@ class AudioPlayerService {
         } catch (e) {
           debugPrint('JustAudioBackground init warning: $e');
         }
-
-        // Request notification permission on Android 13+
-        await requestNotificationPermission();
       }
       _isBackgroundInitialized = true;
     }
@@ -109,46 +151,148 @@ class AudioPlayerService {
   }) async {
     if (songs.isEmpty) return;
 
+    await cancelCrossfade();
     _currentQueue = List.from(songs);
-    final audioSources = <AudioSource>[];
+    _lastEmittedGlobalIndex = null;
+    final validIndex = initialIndex.clamp(0, _currentQueue.length - 1);
+    await _loadWindowAround(validIndex, autoPlay: autoPlay);
+  }
 
-    for (final song in songs) {
-      final source = await _createAudioSource(song);
-      audioSources.add(source);
+  /// Loads only a bounded slice (`[_windowStart, _windowEnd)`) into ExoPlayer
+  /// while preserving the full logical [_currentQueue].
+  Future<void> _loadWindowAround(
+    int anchorGlobalIndex, {
+    bool autoPlay = true,
+  }) async {
+    if (_currentQueue.isEmpty) return;
+
+    final bounds = computeWindowBounds(_currentQueue.length, anchorGlobalIndex);
+    _windowStart = bounds.start;
+    _windowEnd = bounds.end;
+
+    final windowSongs = _currentQueue.sublist(_windowStart, _windowEnd);
+    final audioSources = await Future.wait(windowSongs.map(_createAudioSource));
+    final localInitialIndex =
+        (anchorGlobalIndex - _windowStart).clamp(0, windowSongs.length - 1);
+
+    _isShiftingWindow = true;
+    try {
+      await _player.setAudioSources(
+        audioSources,
+        initialIndex: localInitialIndex,
+        initialPosition: Duration.zero,
+      );
+      await _syncPlayerModesForWindow();
+    } finally {
+      _isShiftingWindow = false;
     }
 
-    final validIndex = initialIndex.clamp(0, songs.length - 1);
-
-    await _player.setAudioSources(
-      audioSources,
-      initialIndex: validIndex,
-      initialPosition: Duration.zero,
-    );
+    _emitGlobalIndex(anchorGlobalIndex, force: true);
 
     if (autoPlay) {
       await _player.play();
     }
   }
 
+  Future<void> _syncPlayerModesForWindow() async {
+    final isWindowed = _currentQueue.length > maxExoPlayerWindowSize;
+    try {
+      // When windowed, shuffle/loop-all wrap across the full _currentQueue are handled in Dart.
+      await _player.setShuffleModeEnabled(isWindowed ? false : _desiredShuffleEnabled);
+      await _player.setLoopMode(
+        isWindowed && _desiredLoopMode == LoopMode.all ? LoopMode.off : _desiredLoopMode,
+      );
+    } catch (_) {}
+  }
+
+  void _handlePlayerIndexChanged(int? localIndex) {
+    if (_isShiftingWindow || localIndex == null) return;
+    final global = _windowStart + localIndex;
+    if (global < 0 || global >= _currentQueue.length) return;
+
+    _emitGlobalIndex(global);
+    unawaited(_extendWindowIfNeeded(localIndex));
+  }
+
+  void _emitGlobalIndex(int? globalIndex, {bool force = false}) {
+    if (!force && globalIndex == _lastEmittedGlobalIndex) return;
+    _lastEmittedGlobalIndex = globalIndex;
+    if (!_globalIndexController.isClosed) {
+      _globalIndexController.add(globalIndex);
+    }
+  }
+
+  /// Lazily appends upcoming songs from [_currentQueue] as playback nears [_windowEnd]
+  /// so continuous playback across 1,000+ track libraries never stops at index 24.
+  Future<void> _extendWindowIfNeeded(int localIndex) async {
+    if (_isShiftingWindow || _isExtendingWindow) return;
+    final windowLength = _windowEnd - _windowStart;
+    if (localIndex < windowLength - 3 || _windowEnd >= _currentQueue.length) {
+      return;
+    }
+
+    _isExtendingWindow = true;
+    try {
+      const batchSize = 10;
+      final nextEnd = math.min(_currentQueue.length, _windowEnd + batchSize);
+      final toAppend = _currentQueue.sublist(_windowEnd, nextEnd);
+      for (final song in toAppend) {
+        final source = await _createAudioSource(song);
+        await _player.addAudioSource(source);
+        _windowEnd++;
+      }
+
+      // Trim tracks well behind playback position to keep native window compact
+      const maxRetainedWindow = 40;
+      while ((_windowEnd - _windowStart) > maxRetainedWindow &&
+          (_player.currentIndex ?? 0) > 10) {
+        _isShiftingWindow = true;
+        try {
+          await _player.removeAudioSourceAt(0);
+          _windowStart++;
+        } finally {
+          _isShiftingWindow = false;
+        }
+      }
+    } catch (e) {
+      debugPrint('Queue window extend warning: $e');
+    } finally {
+      _isExtendingWindow = false;
+    }
+  }
+
   /// Append a single song to the active queue
   Future<void> addSongToQueue(Song song) async {
     _currentQueue.add(song);
-    final source = await _createAudioSource(song);
-    await _player.addAudioSource(source);
+    if (_windowEnd == _currentQueue.length - 1 &&
+        (_windowEnd - _windowStart) < 40) {
+      final source = await _createAudioSource(song);
+      await _player.addAudioSource(source);
+      _windowEnd++;
+    }
   }
 
   /// Insert a single song at a specific index in the queue
   Future<void> insertSongAt(int index, Song song) async {
     final validIndex = index.clamp(0, _currentQueue.length);
     _currentQueue.insert(validIndex, song);
-    final source = await _createAudioSource(song);
-    await _player.insertAudioSource(validIndex, source);
+
+    if (validIndex >= _windowStart && validIndex <= _windowEnd) {
+      final localIndex = validIndex - _windowStart;
+      final source = await _createAudioSource(song);
+      await _player.insertAudioSource(localIndex, source);
+      _windowEnd++;
+    } else if (validIndex < _windowStart) {
+      _windowStart++;
+      _windowEnd++;
+    }
   }
 
   /// Insert a single song to play immediately after the current song
   Future<void> insertSongNext(Song song) async {
-    final currentIndex = _player.currentIndex ?? 0;
-    final targetIndex = (_currentQueue.isEmpty) ? 0 : (currentIndex + 1).clamp(0, _currentQueue.length);
+    final curr = currentIndex ?? 0;
+    final targetIndex =
+        _currentQueue.isEmpty ? 0 : (curr + 1).clamp(0, _currentQueue.length);
     await insertSongAt(targetIndex, song);
   }
 
@@ -160,36 +304,68 @@ class AudioPlayerService {
 
     final song = _currentQueue.removeAt(oldIndex);
     _currentQueue.insert(newIndex, song);
-    await _player.moveAudioSource(oldIndex, newIndex);
+
+    final oldInWindow = oldIndex >= _windowStart && oldIndex < _windowEnd;
+    final newInWindow = newIndex >= _windowStart && newIndex < _windowEnd;
+
+    if (oldInWindow && newInWindow) {
+      await _player.moveAudioSource(
+        oldIndex - _windowStart,
+        newIndex - _windowStart,
+      );
+    } else if (oldInWindow) {
+      await _player.removeAudioSourceAt(oldIndex - _windowStart);
+      _windowEnd--;
+    } else if (newInWindow) {
+      final source = await _createAudioSource(song);
+      await _player.insertAudioSource(newIndex - _windowStart, source);
+      _windowEnd++;
+    }
   }
 
   /// Clears all songs after the current song in the queue
   Future<void> clearUpcomingQueue() async {
-    final currentIndex = _player.currentIndex ?? 0;
-    if (currentIndex + 1 >= _currentQueue.length) return;
+    final currentGlobal = currentIndex ?? 0;
+    if (currentGlobal + 1 >= _currentQueue.length) return;
 
-    final countToRemove = _currentQueue.length - (currentIndex + 1);
-    for (int i = 0; i < countToRemove; i++) {
-      _currentQueue.removeLast();
-      await _player.removeAudioSourceAt(_currentQueue.length);
+    _currentQueue.removeRange(currentGlobal + 1, _currentQueue.length);
+    final keepGlobalEnd = currentGlobal + 1;
+    while (_windowEnd > keepGlobalEnd) {
+      final removeLocalIdx = (_windowEnd - _windowStart) - 1;
+      if (removeLocalIdx >= 0) {
+        await _player.removeAudioSourceAt(removeLocalIdx);
+      }
+      _windowEnd--;
     }
   }
 
   /// Seek directly to a specific track index in the queue
   Future<void> seekToIndex(int index) async {
-    if (index >= 0 && index < _currentQueue.length) {
-      await _player.seek(Duration.zero, index: index);
+    if (index < 0 || index >= _currentQueue.length) return;
+
+    if (index >= _windowStart && index < _windowEnd) {
+      final localIndex = index - _windowStart;
+      await _player.seek(Duration.zero, index: localIndex);
       if (!_player.playing) {
         await _player.play();
       }
+      unawaited(_extendWindowIfNeeded(localIndex));
+    } else {
+      await _loadWindowAround(index, autoPlay: true);
     }
   }
 
   /// Remove a song at [index] from the active queue
   Future<void> removeSongFromQueue(int index) async {
-    if (index >= 0 && index < _currentQueue.length) {
-      _currentQueue.removeAt(index);
-      await _player.removeAudioSourceAt(index);
+    if (index < 0 || index >= _currentQueue.length) return;
+    _currentQueue.removeAt(index);
+
+    if (index >= _windowStart && index < _windowEnd) {
+      await _player.removeAudioSourceAt(index - _windowStart);
+      _windowEnd--;
+    } else if (index < _windowStart) {
+      _windowStart--;
+      _windowEnd--;
     }
   }
 
@@ -263,11 +439,62 @@ class AudioPlayerService {
 
   Future<void> skipToNext() async {
     await cancelCrossfade();
+    if (_currentQueue.isEmpty) return;
+
+    if (_desiredShuffleEnabled && _currentQueue.length > maxExoPlayerWindowSize) {
+      final curr = currentIndex ?? 0;
+      final rng = math.Random();
+      int candidate = rng.nextInt(_currentQueue.length);
+      if (candidate == curr && _currentQueue.length > 1) {
+        candidate = (curr + 1 + rng.nextInt(_currentQueue.length - 1)) %
+            _currentQueue.length;
+      }
+      await seekToIndex(candidate);
+      return;
+    }
+
+    final isWindowed = _currentQueue.length > maxExoPlayerWindowSize;
+    final curr = currentIndex ?? 0;
+    final nextGlobal = curr + 1;
+
+    if (isWindowed) {
+      if (nextGlobal < _currentQueue.length) {
+        if (nextGlobal >= _windowEnd) {
+          await _loadWindowAround(nextGlobal, autoPlay: true);
+        } else {
+          await seekToIndex(nextGlobal);
+        }
+      } else if (_desiredLoopMode == LoopMode.all) {
+        await seekToIndex(0);
+      }
+      return;
+    }
+
     await _player.seekToNext();
   }
 
   Future<void> skipToPrevious() async {
     await cancelCrossfade();
+    if (_currentQueue.isEmpty) return;
+
+    final isWindowed = _currentQueue.length > maxExoPlayerWindowSize;
+    if (isWindowed) {
+      if (_player.position.inSeconds > 3) {
+        await _player.seek(Duration.zero);
+        return;
+      }
+      final curr = currentIndex ?? 0;
+      final prevGlobal = curr - 1;
+      if (prevGlobal >= 0) {
+        await seekToIndex(prevGlobal);
+      } else if (_desiredLoopMode == LoopMode.all) {
+        await seekToIndex(_currentQueue.length - 1);
+      } else {
+        await _player.seek(Duration.zero);
+      }
+      return;
+    }
+
     await _player.seekToPrevious();
   }
 
@@ -295,7 +522,12 @@ class AudioPlayerService {
   Future<void> crossfadeToIndex(int nextIndex) async {
     if (_isCrossfading || _crossfadeSeconds <= 0) return;
     if (nextIndex < 0 || nextIndex >= _currentQueue.length) return;
+    if (nextIndex < _windowStart || nextIndex >= _windowEnd) {
+      await seekToIndex(nextIndex);
+      return;
+    }
 
+    final localNextIndex = nextIndex - _windowStart;
     final outgoingSong = currentSong;
     if (outgoingSong == null) return;
 
@@ -313,7 +545,7 @@ class AudioPlayerService {
       unawaited(_outgoingPlayer!.play());
 
       await setVolume(0.0);
-      await _player.seek(Duration.zero, index: nextIndex);
+      await _player.seek(Duration.zero, index: localNextIndex);
       if (!_player.playing) {
         unawaited(_player.play());
       }
@@ -347,14 +579,20 @@ class AudioPlayerService {
     } catch (_) {
       await cancelCrossfade();
       try {
-        await _player.seek(Duration.zero, index: nextIndex);
+        await _player.seek(Duration.zero, index: localNextIndex);
       } catch (_) {}
     }
   }
 
-  Future<void> setShuffleMode(bool enabled) => _player.setShuffleModeEnabled(enabled);
+  Future<void> setShuffleMode(bool enabled) async {
+    _desiredShuffleEnabled = enabled;
+    await _syncPlayerModesForWindow();
+  }
 
-  Future<void> setLoopMode(LoopMode mode) => _player.setLoopMode(mode);
+  Future<void> setLoopMode(LoopMode mode) async {
+    _desiredLoopMode = mode;
+    await _syncPlayerModesForWindow();
+  }
 
   Future<void> setVolume(double volume) async {
     try {
@@ -418,18 +656,26 @@ class AudioPlayerService {
   Stream<PlayerState> get playerStateStream => _player.playerStateStream;
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
-  Stream<int?> get currentIndexStream => _player.currentIndexStream;
+  Stream<int?> get currentIndexStream => _globalIndexController.stream;
   Stream<SequenceState?> get sequenceStateStream => _player.sequenceStateStream;
 
   bool get isPlaying => _player.playing;
+  ProcessingState get processingState => _player.processingState;
   Duration get position => _player.position;
   Duration? get duration => _player.duration;
-  int? get currentIndex => _player.currentIndex;
-  LoopMode get loopMode => _player.loopMode;
-  bool get isShuffleEnabled => _player.shuffleModeEnabled;
+  int? get currentIndex {
+    final local = _player.currentIndex;
+    if (local == null) return null;
+    final global = _windowStart + local;
+    if (global < 0 || global >= _currentQueue.length) return null;
+    return global;
+  }
+
+  LoopMode get loopMode => _desiredLoopMode;
+  bool get isShuffleEnabled => _desiredShuffleEnabled;
 
   Song? get currentSong {
-    final idx = _player.currentIndex;
+    final idx = currentIndex;
     if (idx != null && idx >= 0 && idx < _currentQueue.length) {
       return _currentQueue[idx];
     }
@@ -439,6 +685,8 @@ class AudioPlayerService {
   /// Disposes the underlying player resources
   Future<void> dispose() async {
     await cancelCrossfade();
+    await _playerIndexSub?.cancel();
+    await _globalIndexController.close();
     await _outgoingPlayer?.dispose();
     await _player.dispose();
   }

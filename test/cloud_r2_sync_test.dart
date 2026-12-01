@@ -4,11 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
 import 'package:dynamics/models/song.dart';
 import 'package:dynamics/providers/library_provider.dart';
+import 'package:dynamics/providers/player_provider.dart';
+import 'package:dynamics/services/audio_player_service.dart';
 import 'package:dynamics/services/cloud_sync_service.dart';
 import 'package:dynamics/services/storage_service.dart';
+import 'package:dynamics/ui/widgets/mini_player.dart';
 import 'package:dynamics/ui/widgets/song_tile.dart';
 
 void main() {
@@ -217,6 +221,67 @@ void main() {
       expect(find.byIcon(Icons.cloud_outlined), findsOneWidget);
       expect(find.byIcon(Icons.download_for_offline_outlined), findsOneWidget);
       expect(find.byIcon(Icons.offline_pin_rounded), findsOneWidget);
+    });
+  });
+
+  group('Sliding Queue Window & Playback Error Tests', () {
+    test('computeWindowBounds caps native ExoPlayer window to 25 tracks around anchor', () {
+      expect(AudioPlayerService.computeWindowBounds(0, 0), (start: 0, end: 0));
+      expect(AudioPlayerService.computeWindowBounds(10, 5), (start: 0, end: 10));
+
+      final head = AudioPlayerService.computeWindowBounds(1062, 0);
+      expect(head, (start: 0, end: 25));
+
+      final mid = AudioPlayerService.computeWindowBounds(1062, 500);
+      expect(mid.end - mid.start, 25);
+      expect(500 >= mid.start && 500 < mid.end, isTrue);
+
+      final tail = AudioPlayerService.computeWindowBounds(1062, 1060);
+      expect(tail, (start: 1037, end: 1062));
+      expect(tail.end - tail.start, 25);
+    });
+
+    test('formatPlaybackErrorMessage translates network errors into user-friendly prompt', () {
+      final netMsg = PlayerProvider.formatPlaybackErrorMessage(
+        PlayerException(0, 'Source error: SocketException failed', null),
+      );
+      expect(netMsg, contains('Check your internet connection'));
+
+      final otherMsg = PlayerProvider.formatPlaybackErrorMessage(
+        PlayerException(1, 'Codec unsupported', null),
+      );
+      expect(otherMsg, contains('Codec unsupported'));
+    });
+
+    testWidgets('MiniPlayer shows buffering spinner when loading/buffering and not yet playing', (tester) async {
+      const track = Song(
+        id: 'cloud_s1',
+        cloudId: 's1',
+        title: 'Stream Track',
+        artist: 'Cloud Artist',
+        album: 'Cloud Album',
+        durationMs: 180000,
+        filePath: '',
+        remoteUrl: 'https://example.com/stream/s1',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MiniPlayer(
+              song: track,
+              isPlaying: false,
+              isBuffering: true,
+              progress: 0.0,
+              onTap: () {},
+              onPlayPause: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
     });
   });
 }

@@ -22,7 +22,7 @@ class PlayerProvider extends ChangeNotifier {
 
   List<Song> _queue = [];
   List<Song> get queue => _audioService.currentQueue.isNotEmpty ? _audioService.currentQueue : _queue;
-  int get currentIndex => _audioService.player.currentIndex ?? 0;
+  int get currentIndex => _audioService.currentIndex ?? 0;
 
   String _contextTitle = 'Library';
   String get contextTitle => _contextTitle;
@@ -52,6 +52,19 @@ class PlayerProvider extends ChangeNotifier {
 
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
+
+  bool _isBuffering = false;
+  bool get isBuffering => _isBuffering;
+
+  String? _playbackError;
+  String? get playbackError => _playbackError;
+
+  void clearPlaybackError() {
+    if (_playbackError != null) {
+      _playbackError = null;
+      notifyListeners();
+    }
+  }
 
   Duration _position = Duration.zero;
   Duration get position => _position;
@@ -182,18 +195,41 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void _listenToStreams() {
-    _playerStateSub = _audioService.playerStateStream.listen((state) {
-      final isNowPlaying = state.playing && state.processingState != ProcessingState.completed;
-      if (_isPlaying != isNowPlaying) {
-        _isPlaying = isNowPlaying;
-        notifyListeners();
-      }
+    _playerStateSub = _audioService.playerStateStream.listen(
+      (state) {
+        final isNowBuffering =
+            state.processingState == ProcessingState.loading ||
+            state.processingState == ProcessingState.buffering;
+        final isNowPlaying =
+            state.playing && state.processingState != ProcessingState.completed;
 
-      // Handle song completion tracking
-      if (state.processingState == ProcessingState.completed) {
-        _onSongCompleted();
-      }
-    });
+        bool changed = false;
+        if (_isBuffering != isNowBuffering) {
+          _isBuffering = isNowBuffering;
+          changed = true;
+        }
+        if (_isPlaying != isNowPlaying) {
+          _isPlaying = isNowPlaying;
+          changed = true;
+        }
+        if (state.processingState == ProcessingState.ready &&
+            _playbackError != null) {
+          _playbackError = null;
+          changed = true;
+        }
+        if (changed) {
+          notifyListeners();
+        }
+
+        // Handle song completion tracking
+        if (state.processingState == ProcessingState.completed) {
+          _onSongCompleted();
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        _handlePlaybackException(error);
+      },
+    );
 
     _positionSub = _audioService.positionStream.listen((pos) {
       _position = pos;
@@ -287,7 +323,40 @@ class PlayerProvider extends ChangeNotifier {
       _sleepEndTrackId = null;
       _audioService.pause();
       notifyListeners();
+      return;
     }
+
+    // Wrap back to index 0 when looping a windowed (>25 track) queue
+    if (_loopMode == LoopMode.all &&
+        _audioService.currentQueue.length >
+            AudioPlayerService.maxExoPlayerWindowSize) {
+      unawaited(_audioService.seekToIndex(0));
+    }
+  }
+
+  /// Translates native playback exceptions into actionable user messages.
+  @visibleForTesting
+  static String formatPlaybackErrorMessage(Object error) {
+    final msg =
+        error is PlayerException ? (error.message ?? '') : error.toString();
+    final lower = msg.toLowerCase();
+    if (lower.contains('socketexception') ||
+        lower.contains('httpexception') ||
+        lower.contains('source error') ||
+        lower.contains('unable to connect') ||
+        lower.contains('network') ||
+        lower.contains('timed out')) {
+      return 'Unable to stream track. Check your internet connection or download it for offline play.';
+    }
+    return 'Playback failed: ${msg.isNotEmpty ? msg : 'Unknown error'}';
+  }
+
+  void _handlePlaybackException(Object error) {
+    if (error is PlayerInterruptedException) return;
+    _isBuffering = false;
+    _isPlaying = false;
+    _playbackError = formatPlaybackErrorMessage(error);
+    notifyListeners();
   }
 
   // ==========================================
@@ -310,14 +379,25 @@ class PlayerProvider extends ChangeNotifier {
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
     _isManualTrackChange = true;
+    _isBuffering = true;
+    _playbackError = null;
     notifyListeners();
 
-    await _audioService.setVolume(1.0);
-    await _audioService.setPlaylist(
-      targetQueue,
-      initialIndex: initialIndex >= 0 ? initialIndex : 0,
-      autoPlay: true,
-    );
+    try {
+      await _audioService.setVolume(1.0);
+      await _audioService.setPlaylist(
+        targetQueue,
+        initialIndex: initialIndex >= 0 ? initialIndex : 0,
+        autoPlay: true,
+      );
+    } catch (e) {
+      _handlePlaybackException(e);
+    } finally {
+      if (_isBuffering && _playbackError != null) {
+        _isBuffering = false;
+        notifyListeners();
+      }
+    }
   }
 
   /// Play an entire queue of songs starting at [initialIndex]
@@ -404,35 +484,64 @@ class PlayerProvider extends ChangeNotifier {
   /// Skip directly to a song in the queue by its index
   Future<void> skipToQueueItem(int index) async {
     _isManualTrackChange = true;
-    await _audioService.seekToIndex(index);
+    _playbackError = null;
+    try {
+      await _audioService.seekToIndex(index);
+    } catch (e) {
+      _handlePlaybackException(e);
+    }
     notifyListeners();
   }
 
-  /// Toggle play/pause state
+  /// Toggle play/pause state (and re-initialize idle players automatically)
   Future<void> togglePlayPause() async {
     if (_isPlaying) {
       await _audioService.pause();
     } else {
-      await _audioService.setVolume(1.0);
-      await _audioService.play();
+      await play();
     }
   }
 
   Future<void> play() async {
-    await _audioService.setVolume(1.0);
-    await _audioService.play();
+    if (_audioService.processingState == ProcessingState.idle &&
+        _currentSong != null) {
+      await playSong(
+        _currentSong!,
+        contextQueue: _queue.isNotEmpty ? _queue : [_currentSong!],
+        contextTitle: _contextTitle,
+      );
+      return;
+    }
+
+    _playbackError = null;
+    try {
+      await _audioService.setVolume(1.0);
+      await _audioService.play();
+    } catch (e) {
+      _handlePlaybackException(e);
+    }
   }
 
   Future<void> pause() => _audioService.pause();
 
   Future<void> next() async {
     _isManualTrackChange = true;
-    await _audioService.skipToNext();
+    _playbackError = null;
+    try {
+      await _audioService.skipToNext();
+    } catch (e) {
+      _handlePlaybackException(e);
+    }
   }
 
   Future<void> previous() async {
     _isManualTrackChange = true;
-    await _audioService.skipToPrevious();
+    _playbackError = null;
+    try {
+      await _audioService.skipToPrevious();
+    } catch (e) {
+      _handlePlaybackException(e);
+    }
   }
 
   Future<void> seek(Duration position) => _audioService.seek(position);
