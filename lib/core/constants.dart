@@ -19,6 +19,7 @@ class DynamicsConstants {
   static const String keyEqPreset = 'eq_preset';
   static const String keyEqBands = 'eq_bands';
   static const String keyPlaybackSpeed = 'playback_speed';
+  static const String keyCrossfadeSeconds = 'crossfade_seconds';
 
   // --- API ENDPOINTS ---
   static const String lrclibApiBase = 'https://lrclib.net/api/get';

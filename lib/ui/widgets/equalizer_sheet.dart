@@ -109,6 +109,77 @@ class EqualizerSheet extends StatelessWidget {
                 ),
               ),
 
+              const SizedBox(height: 20),
+              const Divider(color: DynamicsTheme.divider, height: 1),
+              const SizedBox(height: 18),
+
+              // ==========================================
+              // CROSSFADE TRANSITION SECTION
+              // ==========================================
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Crossfade',
+                    style: TextStyle(
+                      color: DynamicsTheme.textBase,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: player.crossfadeSeconds > 0
+                          ? DynamicsTheme.spotifyGreen.withValues(alpha: 0.15)
+                          : DynamicsTheme.midDark,
+                      borderRadius: DynamicsTheme.radiusPill,
+                    ),
+                    child: Text(
+                      player.crossfadeSeconds == 0 ? 'Off' : '${player.crossfadeSeconds}s',
+                      style: TextStyle(
+                        color: player.crossfadeSeconds > 0
+                            ? DynamicsTheme.spotifyGreen
+                            : DynamicsTheme.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: PlayerProvider.crossfadeOptions.map((sec) {
+                    final isSelected = player.crossfadeSeconds == sec;
+                    final label = sec == 0 ? 'Off' : '${sec}s';
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onTap: () => player.setCrossfadeSeconds(sec),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: isSelected ? DynamicsTheme.spotifyGreen : DynamicsTheme.midDark,
+                            borderRadius: DynamicsTheme.radiusFullPill,
+                          ),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: isSelected ? DynamicsTheme.nearBlack : DynamicsTheme.textBase,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+
               const SizedBox(height: 22),
               const Divider(color: DynamicsTheme.divider, height: 1),
               const SizedBox(height: 18),

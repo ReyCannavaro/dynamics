@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
@@ -32,6 +33,14 @@ class AudioPlayerService {
   AndroidEqualizer? _equalizer;
   late final AudioPlayer _player;
   AudioPlayer get player => _player;
+
+  AudioPlayer? _outgoingPlayer;
+  Timer? _crossfadeTimer;
+  bool _isCrossfading = false;
+  bool get isCrossfading => _isCrossfading;
+
+  int _crossfadeSeconds = 0;
+  int get crossfadeSeconds => _crossfadeSeconds;
 
   bool get isEqualizerSupported => !kIsWeb && Platform.isAndroid;
 
@@ -222,15 +231,108 @@ class AudioPlayerService {
 
   Future<void> play() => _player.play();
 
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await cancelCrossfade();
+    await _player.pause();
+  }
 
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    await cancelCrossfade();
+    await _player.stop();
+  }
 
   Future<void> seek(Duration position) => _player.seek(position);
 
-  Future<void> skipToNext() => _player.seekToNext();
+  Future<void> skipToNext() async {
+    await cancelCrossfade();
+    await _player.seekToNext();
+  }
 
-  Future<void> skipToPrevious() => _player.seekToPrevious();
+  Future<void> skipToPrevious() async {
+    await cancelCrossfade();
+    await _player.seekToPrevious();
+  }
+
+  void setCrossfadeSeconds(int seconds) {
+    _crossfadeSeconds = seconds.clamp(0, 12);
+    if (_crossfadeSeconds == 0 && _isCrossfading) {
+      cancelCrossfade();
+    }
+  }
+
+  Future<void> cancelCrossfade() async {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    if (_isCrossfading) {
+      _isCrossfading = false;
+      try {
+        await _outgoingPlayer?.stop();
+      } catch (_) {}
+      await setVolume(1.0);
+    }
+  }
+
+  /// Smoothly crossfades from the currently playing track to [nextIndex]
+  /// using an equal-power cos/sin curve while keeping lock-screen metadata on [_player].
+  Future<void> crossfadeToIndex(int nextIndex) async {
+    if (_isCrossfading || _crossfadeSeconds <= 0) return;
+    if (nextIndex < 0 || nextIndex >= _currentQueue.length) return;
+
+    final outgoingSong = currentSong;
+    if (outgoingSong == null) return;
+
+    _isCrossfading = true;
+    final outgoingPos = _player.position;
+    final totalMs = _crossfadeSeconds * 1000;
+
+    try {
+      _outgoingPlayer ??= AudioPlayer();
+      await _outgoingPlayer!.setAudioSource(
+        AudioSource.uri(Uri.file(outgoingSong.filePath)),
+        initialPosition: outgoingPos,
+      );
+      await _outgoingPlayer!.setVolume(1.0);
+      unawaited(_outgoingPlayer!.play());
+
+      await setVolume(0.0);
+      await _player.seek(Duration.zero, index: nextIndex);
+      if (!_player.playing) {
+        unawaited(_player.play());
+      }
+
+      final stopwatch = Stopwatch()..start();
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) async {
+        if (!_isCrossfading) {
+          timer.cancel();
+          return;
+        }
+        final t = (stopwatch.elapsedMilliseconds / totalMs).clamp(0.0, 1.0);
+        final outVol = math.cos(t * math.pi / 2);
+        final inVol = math.sin(t * math.pi / 2);
+
+        try {
+          await _outgoingPlayer?.setVolume(outVol);
+        } catch (_) {}
+        await setVolume(inVol);
+
+        if (t >= 1.0) {
+          timer.cancel();
+          _crossfadeTimer = null;
+          _isCrossfading = false;
+          try {
+            await _outgoingPlayer?.stop();
+          } catch (_) {}
+          await setVolume(1.0);
+        }
+      });
+    } catch (_) {
+      await cancelCrossfade();
+      try {
+        await _player.seek(Duration.zero, index: nextIndex);
+      } catch (_) {}
+    }
+  }
 
   Future<void> setShuffleMode(bool enabled) => _player.setShuffleModeEnabled(enabled);
 
@@ -318,6 +420,8 @@ class AudioPlayerService {
 
   /// Disposes the underlying player resources
   Future<void> dispose() async {
+    await cancelCrossfade();
+    await _outgoingPlayer?.dispose();
     await _player.dispose();
   }
 }

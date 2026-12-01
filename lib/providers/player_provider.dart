@@ -121,6 +121,11 @@ class PlayerProvider extends ChangeNotifier {
 
   bool get isEqualizerSupported => _audioService.isEqualizerSupported;
 
+  // Crossfade state
+  static const List<int> crossfadeOptions = [0, 2, 4, 6, 8, 10];
+  int _crossfadeSeconds = 0;
+  int get crossfadeSeconds => _crossfadeSeconds;
+
   PlayerProvider({
     AudioPlayerService? audioService,
     StorageService? storageService,
@@ -141,6 +146,8 @@ class PlayerProvider extends ChangeNotifier {
       _playbackSpeed = _storageService.getPlaybackSpeed();
       _eqEnabled = _storageService.getEqEnabled();
       _eqPreset = _storageService.getEqPreset();
+      _crossfadeSeconds = _storageService.getCrossfadeSeconds();
+      _audioService.setCrossfadeSeconds(_crossfadeSeconds);
       final savedBands = _storageService.getEqBands();
       if (savedBands.length == 5) {
         _eqBandGains = savedBands;
@@ -191,6 +198,12 @@ class PlayerProvider extends ChangeNotifier {
     _positionSub = _audioService.positionStream.listen((pos) {
       _position = pos;
       _handleListeningMilestone(pos);
+      if (shouldTriggerCrossfade(pos, _duration)) {
+        final nextIdx = computeNextIndexForCrossfade();
+        if (nextIdx != null) {
+          _audioService.crossfadeToIndex(nextIdx);
+        }
+      }
       notifyListeners();
     });
 
@@ -615,6 +628,47 @@ class PlayerProvider extends ChangeNotifier {
 
   /// Resets EQ back to Flat (0 dB across all bands).
   Future<void> resetEqualizer() => applyEqPreset('Flat');
+
+  // ==========================================
+  // CROSSFADE CONTROLS
+  // ==========================================
+
+  /// Sets crossfade duration in seconds (0 = Off) and persists it.
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    _crossfadeSeconds = seconds.clamp(0, 12);
+    _audioService.setCrossfadeSeconds(_crossfadeSeconds);
+    if (_storageService.isInitialized) {
+      await _storageService.setCrossfadeSeconds(_crossfadeSeconds);
+    }
+    notifyListeners();
+  }
+
+  /// Determines the next track index eligible for crossfading, or null if none.
+  int? computeNextIndexForCrossfade() {
+    final q = queue;
+    if (q.isEmpty) return null;
+    final idx = currentIndex;
+    if (idx + 1 < q.length) {
+      return idx + 1;
+    }
+    if (_loopMode == LoopMode.all && q.length > 1) {
+      return 0;
+    }
+    return null;
+  }
+
+  /// Returns true when active playback reaches the crossfade trigger window.
+  bool shouldTriggerCrossfade(Duration position, Duration duration) {
+    if (_crossfadeSeconds <= 0 || !_isPlaying) return false;
+    if (_loopMode == LoopMode.one || _stopAfterCurrentTrack) return false;
+    if (_audioService.isCrossfading) return false;
+    if (duration <= Duration(seconds: _crossfadeSeconds + 2)) return false;
+    final remaining = duration - position;
+    if (remaining.isNegative || remaining > Duration(seconds: _crossfadeSeconds)) {
+      return false;
+    }
+    return computeNextIndexForCrossfade() != null;
+  }
 
   // ==========================================
   // PROGRESS & FORMATTING GETTERS

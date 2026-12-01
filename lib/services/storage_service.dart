@@ -323,6 +323,16 @@ class StorageService {
     await _settingsBox.put(DynamicsConstants.keyPlaybackSpeed, speed);
   }
 
+  int getCrossfadeSeconds({int defaultValue = 0}) {
+    _checkInit();
+    return (_settingsBox.get(DynamicsConstants.keyCrossfadeSeconds) as int?) ?? defaultValue;
+  }
+
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyCrossfadeSeconds, seconds);
+  }
+
   // ==========================================
   // UTILITIES & CLEANUP
   // ==========================================

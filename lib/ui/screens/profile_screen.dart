@@ -414,7 +414,7 @@ class ProfileScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  'Equalizer & Playback Speed',
+                                  'Audio, Equalizer & Crossfade',
                                   style: TextStyle(
                                     color: DynamicsTheme.textBase,
                                     fontSize: 14,
@@ -423,7 +423,7 @@ class ProfileScreen extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${player.eqEnabled ? player.eqPreset : 'EQ Off'} • ${player.playbackSpeed}x speed',
+                                  '${player.eqEnabled ? player.eqPreset : 'EQ Off'} • ${player.playbackSpeed}x • Crossfade ${player.crossfadeSeconds == 0 ? 'Off' : '${player.crossfadeSeconds}s'}',
                                   style: const TextStyle(
                                     color: DynamicsTheme.textMuted,
                                     fontSize: 12,
