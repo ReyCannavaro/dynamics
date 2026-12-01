@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:audiotags/audiotags.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:crypto/crypto.dart';
@@ -8,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import '../core/constants.dart';
 import '../models/song.dart';
 
-/// Service responsible for ID3 tag extraction, filename cleaning, and metadata fallbacks
+/// Service responsible for filename metadata parsing and online fallback helpers
 class MetadataService {
   static MetadataService? _instance;
   static MetadataService get instance {
@@ -18,51 +17,16 @@ class MetadataService {
 
   MetadataService._internal();
 
-  /// Extracts metadata from an audio file and creates a [Song] entity.
-  /// If embedded tags are missing, applies intelligent filename cleaning.
+  /// Extracts fallback metadata from an audio filename and creates a [Song] entity.
   Future<Song> extractMetadata(String filePath) async {
     final file = File(filePath);
     final fileName = file.uri.pathSegments.isNotEmpty
         ? file.uri.pathSegments.last
         : file.path.split(Platform.pathSeparator).last;
 
-    Tag? tag;
-    try {
-      tag = await AudioTags.read(filePath);
-    } catch (e) {
-      debugPrint('Error reading tags from $filePath: $e');
-    }
-
-    // Determine Title
-    String title = tag?.title?.trim() ?? '';
-    if (title.isEmpty) {
-      title = cleanFilename(fileName);
-    }
-
-    // Determine Artist
-    String artist = tag?.trackArtist?.trim() ??
-        tag?.albumArtist?.trim() ??
-        '';
-    if (artist.isEmpty) {
-      final parsed = _extractArtistFromFilename(fileName);
-      artist = parsed ?? 'Unknown Artist';
-    }
-
-    // Determine Album
-    String album = tag?.album?.trim() ?? 'Unknown Album';
-    if (album.isEmpty) {
-      album = 'Unknown Album';
-    }
-
-    // Determine Duration
-    final durationSec = tag?.duration ?? 0;
-    final durationMs = durationSec * 1000;
-
-    // Determine Cover Art
-    Uint8List? coverArt;
-    if (tag?.pictures.isNotEmpty ?? false) {
-      coverArt = tag!.pictures.first.bytes;
-    }
+    final title = cleanFilename(fileName);
+    final artist = _extractArtistFromFilename(fileName) ?? 'Unknown Artist';
+    const album = 'Unknown Album';
 
     // Unique deterministic ID based on SHA-1 hash of file path
     final id = sha1.convert(utf8.encode(filePath)).toString();
@@ -72,9 +36,8 @@ class MetadataService {
       title: title,
       artist: artist,
       album: album,
-      durationMs: durationMs,
+      durationMs: 0,
       filePath: filePath,
-      coverArtBytes: coverArt,
     );
   }
 
