@@ -86,6 +86,41 @@ class PlayerProvider extends ChangeNotifier {
     return _formatDuration(_sleepRemaining!);
   }
 
+  // Equalizer & Playback Speed state
+  static const Map<String, List<double>> eqPresets = {
+    'Flat': [0.0, 0.0, 0.0, 0.0, 0.0],
+    'Bass Boost': [6.0, 4.0, 0.0, 0.0, 1.0],
+    'Pop': [-1.5, 2.5, 4.5, 2.0, -1.0],
+    'Rock': [4.5, 2.0, -1.5, 3.0, 5.0],
+    'Acoustic': [3.0, 1.5, 2.0, 3.0, 2.5],
+    'Vocal': [-2.0, 1.0, 4.5, 3.5, 0.5],
+  };
+  static const List<String> defaultEqBandLabels = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'];
+  static const List<double> speedOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
+
+  double _playbackSpeed = 1.0;
+  double get playbackSpeed => _playbackSpeed;
+
+  bool _eqEnabled = false;
+  bool get eqEnabled => _eqEnabled;
+
+  String _eqPreset = 'Flat';
+  String get eqPreset => _eqPreset;
+
+  List<double> _eqBandGains = List<double>.from(eqPresets['Flat']!);
+  List<double> get eqBandGains => List.unmodifiable(_eqBandGains);
+
+  double _eqMinDb = -12.0;
+  double get eqMinDb => _eqMinDb;
+
+  double _eqMaxDb = 12.0;
+  double get eqMaxDb => _eqMaxDb;
+
+  List<String> _eqBandLabels = List<String>.from(defaultEqBandLabels);
+  List<String> get eqBandLabels => List.unmodifiable(_eqBandLabels);
+
+  bool get isEqualizerSupported => _audioService.isEqualizerSupported;
+
   PlayerProvider({
     AudioPlayerService? audioService,
     StorageService? storageService,
@@ -102,9 +137,41 @@ class PlayerProvider extends ChangeNotifier {
       _loopMode = LoopMode.values[loopIdx.clamp(0, LoopMode.values.length - 1)];
       _audioService.setShuffleMode(_isShuffle);
       _audioService.setLoopMode(_loopMode);
+
+      _playbackSpeed = _storageService.getPlaybackSpeed();
+      _eqEnabled = _storageService.getEqEnabled();
+      _eqPreset = _storageService.getEqPreset();
+      final savedBands = _storageService.getEqBands();
+      if (savedBands.length == 5) {
+        _eqBandGains = savedBands;
+      }
+      _restoreAudioEffects();
     }
 
     _listenToStreams();
+  }
+
+  Future<void> _restoreAudioEffects() async {
+    await _audioService.setSpeed(_playbackSpeed);
+    if (!isEqualizerSupported) return;
+
+    final params = await _audioService.getEqualizerParameters();
+    if (params != null) {
+      _eqMinDb = params.minDecibels;
+      _eqMaxDb = params.maxDecibels;
+      if (params.bands.isNotEmpty) {
+        _eqBandLabels = params.bands.map((b) {
+          final hz = b.centerFrequency.round();
+          return hz >= 1000 ? '${(hz / 1000).toStringAsFixed(1)}kHz' : '${hz}Hz';
+        }).toList();
+      }
+      if (_eqBandGains.length != params.bands.length) {
+        _eqBandGains = List<double>.filled(params.bands.length, 0.0);
+      }
+      await _audioService.setEqualizerEnabled(_eqEnabled);
+      await _audioService.applyBandGains(_eqBandGains);
+      notifyListeners();
+    }
   }
 
   void _listenToStreams() {
@@ -465,6 +532,89 @@ class PlayerProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  // ==========================================
+  // EQUALIZER & PLAYBACK SPEED CONTROLS
+  // ==========================================
+
+  /// Sets playback speed (e.g. 0.75x to 2.0x) and persists it to settings.
+  Future<void> setPlaybackSpeed(double speed) async {
+    _playbackSpeed = speed.clamp(0.5, 2.5);
+    await _audioService.setSpeed(_playbackSpeed);
+    if (_storageService.isInitialized) {
+      await _storageService.setPlaybackSpeed(_playbackSpeed);
+    }
+    notifyListeners();
+  }
+
+  /// Enables or disables the hardware Android Equalizer.
+  Future<void> setEqEnabled(bool enabled) async {
+    _eqEnabled = enabled;
+    await _audioService.setEqualizerEnabled(enabled);
+    if (_storageService.isInitialized) {
+      await _storageService.setEqEnabled(enabled);
+    }
+    notifyListeners();
+  }
+
+  /// Applies a named equalizer preset (Flat, Bass Boost, Pop, Rock, Acoustic, Vocal).
+  Future<void> applyEqPreset(String presetName) async {
+    final presetGains = eqPresets[presetName];
+    if (presetGains == null) return;
+
+    _eqPreset = presetName;
+    _eqBandGains = List<double>.generate(
+      _eqBandGains.length,
+      (i) => i < presetGains.length
+          ? presetGains[i].clamp(_eqMinDb, _eqMaxDb).toDouble()
+          : 0.0,
+    );
+
+    if (!_eqEnabled && presetName != 'Flat') {
+      _eqEnabled = true;
+      await _audioService.setEqualizerEnabled(true);
+      if (_storageService.isInitialized) {
+        await _storageService.setEqEnabled(true);
+      }
+    }
+
+    await _audioService.applyBandGains(_eqBandGains);
+    if (_storageService.isInitialized) {
+      await _storageService.setEqPreset(_eqPreset);
+      await _storageService.setEqBands(_eqBandGains);
+    }
+    notifyListeners();
+  }
+
+  /// Adjusts an individual EQ band gain in decibels and marks preset as Custom.
+  Future<void> setEqBandGain(int bandIndex, double gain) async {
+    if (bandIndex < 0 || bandIndex >= _eqBandGains.length) return;
+
+    final clamped = gain.clamp(_eqMinDb, _eqMaxDb).toDouble();
+    final updated = List<double>.from(_eqBandGains);
+    updated[bandIndex] = clamped;
+
+    _eqBandGains = updated;
+    _eqPreset = 'Custom';
+
+    if (!_eqEnabled) {
+      _eqEnabled = true;
+      await _audioService.setEqualizerEnabled(true);
+      if (_storageService.isInitialized) {
+        await _storageService.setEqEnabled(true);
+      }
+    }
+
+    await _audioService.setBandGain(bandIndex, clamped);
+    if (_storageService.isInitialized) {
+      await _storageService.setEqPreset(_eqPreset);
+      await _storageService.setEqBands(_eqBandGains);
+    }
+    notifyListeners();
+  }
+
+  /// Resets EQ back to Flat (0 dB across all bands).
+  Future<void> resetEqualizer() => applyEqPreset('Flat');
 
   // ==========================================
   // PROGRESS & FORMATTING GETTERS

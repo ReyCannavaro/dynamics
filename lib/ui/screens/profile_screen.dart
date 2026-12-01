@@ -10,6 +10,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/equalizer_sheet.dart';
 import '../widgets/pill_button.dart';
 import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
@@ -356,7 +357,61 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 16),
+
+              // Audio & Equalizer Quick Entry
+              Builder(
+                builder: (ctx) {
+                  final player = ctx.watch<PlayerProvider?>();
+                  if (player == null) return const SizedBox.shrink();
+                  return InkWell(
+                    borderRadius: DynamicsTheme.radiusCard,
+                    onTap: () => EqualizerSheet.show(ctx),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: DynamicsTheme.darkSurface,
+                        borderRadius: DynamicsTheme.radiusCard,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.graphic_eq_rounded,
+                            color: player.eqEnabled ? DynamicsTheme.spotifyGreen : DynamicsTheme.textMuted,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Equalizer & Playback Speed',
+                                  style: TextStyle(
+                                    color: DynamicsTheme.textBase,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${player.eqEnabled ? player.eqPreset : 'EQ Off'} • ${player.playbackSpeed}x speed',
+                                  style: const TextStyle(
+                                    color: DynamicsTheme.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, color: DynamicsTheme.textMuted),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 24),
 
               // Top 5 Most Played Tracks
               Row(

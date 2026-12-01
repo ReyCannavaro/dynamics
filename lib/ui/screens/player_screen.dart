@@ -9,6 +9,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../widgets/add_to_playlist_sheet.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/equalizer_sheet.dart';
 import '../widgets/sleep_timer_sheet.dart';
 import 'artist_detail_screen.dart';
 import 'lyrics_screen.dart';
@@ -174,6 +175,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     );
                   },
                 ),
+              ListTile(
+                leading: Icon(
+                  Icons.graphic_eq_rounded,
+                  color: (player.eqEnabled || player.playbackSpeed != 1.0)
+                      ? DynamicsTheme.spotifyGreen
+                      : DynamicsTheme.textBase,
+                ),
+                title: const Text('Equalizer & Speed', style: TextStyle(color: DynamicsTheme.textBase)),
+                subtitle: Text(
+                  '${player.eqEnabled ? player.eqPreset : 'EQ Off'} • ${player.playbackSpeed}x',
+                  style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  EqualizerSheet.show(context);
+                },
+              ),
               ListTile(
                 leading: Icon(
                   Icons.bedtime_outlined,
@@ -598,6 +616,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
         Row(
           children: [
+            // Equalizer & Speed icon button
+            InkWell(
+              borderRadius: DynamicsTheme.radiusCard,
+              onTap: () => EqualizerSheet.show(context),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: (player.eqEnabled || player.playbackSpeed != 1.0)
+                      ? DynamicsTheme.spotifyGreen.withValues(alpha: 0.15)
+                      : DynamicsTheme.midDark,
+                  borderRadius: DynamicsTheme.radiusBadge,
+                ),
+                child: Icon(
+                  Icons.tune_rounded,
+                  size: 16,
+                  color: (player.eqEnabled || player.playbackSpeed != 1.0)
+                      ? DynamicsTheme.spotifyGreen
+                      : DynamicsTheme.textMuted,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+
             // Queue button
             InkWell(
               borderRadius: DynamicsTheme.radiusCard,

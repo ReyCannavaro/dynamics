@@ -16,10 +16,24 @@ class AudioPlayerService {
     return _instance!;
   }
 
-  AudioPlayerService._internal();
+  AudioPlayerService._internal() {
+    if (isEqualizerSupported) {
+      _equalizer = AndroidEqualizer();
+      _player = AudioPlayer(
+        audioPipeline: AudioPipeline(
+          androidAudioEffects: [_equalizer!],
+        ),
+      );
+    } else {
+      _player = AudioPlayer();
+    }
+  }
 
-  final AudioPlayer _player = AudioPlayer();
+  AndroidEqualizer? _equalizer;
+  late final AudioPlayer _player;
   AudioPlayer get player => _player;
+
+  bool get isEqualizerSupported => !kIsWeb && Platform.isAndroid;
 
   List<Song> _currentQueue = [];
   List<Song> get currentQueue => List.unmodifiable(_currentQueue);
@@ -228,6 +242,53 @@ class AudioPlayerService {
     } catch (_) {
       // Safe no-op when native audio channel is unavailable (e.g. unit tests)
     }
+  }
+
+  Future<void> setSpeed(double speed) async {
+    try {
+      await _player.setSpeed(speed.clamp(0.5, 2.5));
+    } catch (_) {
+      // Safe no-op when native audio channel is unavailable (e.g. unit tests)
+    }
+  }
+
+  Future<void> setEqualizerEnabled(bool enabled) async {
+    if (_equalizer == null) return;
+    try {
+      await _equalizer!.setEnabled(enabled);
+    } catch (_) {}
+  }
+
+  Future<AndroidEqualizerParameters?> getEqualizerParameters() async {
+    if (_equalizer == null) return null;
+    try {
+      return await _equalizer!.parameters;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setBandGain(int bandIndex, double gain) async {
+    if (_equalizer == null) return;
+    try {
+      final params = await _equalizer!.parameters;
+      if (bandIndex >= 0 && bandIndex < params.bands.length) {
+        final clamped = gain.clamp(params.minDecibels, params.maxDecibels).toDouble();
+        await params.bands[bandIndex].setGain(clamped);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> applyBandGains(List<double> gains) async {
+    if (_equalizer == null) return;
+    try {
+      final params = await _equalizer!.parameters;
+      final count = gains.length < params.bands.length ? gains.length : params.bands.length;
+      for (int i = 0; i < count; i++) {
+        final clamped = gains[i].clamp(params.minDecibels, params.maxDecibels).toDouble();
+        await params.bands[i].setGain(clamped);
+      }
+    } catch (_) {}
   }
 
   // ==========================================

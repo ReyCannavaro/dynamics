@@ -15,6 +15,10 @@ class DynamicsConstants {
   static const String keyProfile = 'user_profile';
   static const String keyRepeatMode = 'repeat_mode';
   static const String keyShuffleMode = 'shuffle_mode';
+  static const String keyEqEnabled = 'eq_enabled';
+  static const String keyEqPreset = 'eq_preset';
+  static const String keyEqBands = 'eq_bands';
+  static const String keyPlaybackSpeed = 'playback_speed';
 
   // --- API ENDPOINTS ---
   static const String lrclibApiBase = 'https://lrclib.net/api/get';
