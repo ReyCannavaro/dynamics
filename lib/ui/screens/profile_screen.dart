@@ -446,73 +446,25 @@ class ProfileScreen extends StatelessWidget {
                 builder: (ctx) {
                   final library = ctx.watch<LibraryProvider?>();
                   if (library == null) return const SizedBox.shrink();
-                  final storage = StorageService.instance;
-                  final hasUploadKey =
-                      storage.isInitialized && storage.getCloudUploadKey().isNotEmpty;
 
                   return InkWell(
                     borderRadius: DynamicsTheme.radiusCard,
                     onTap: () async {
-                      final keyCtrl = TextEditingController(
-                        text: storage.isInitialized ? storage.getCloudUploadKey() : '',
-                      );
-                      await showDialog(
-                        context: ctx,
-                        builder: (dCtx) => AlertDialog(
-                          backgroundColor: DynamicsTheme.darkSurface,
-                          shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
-                          title: const Text(
-                            'Cloudflare R2 Settings',
-                            style: TextStyle(color: DynamicsTheme.textBase, fontSize: 16, fontWeight: FontWeight.w700),
-                          ),
-                          content: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Tracks in Cloud: ${library.cloudTracksCount} • Local/Offline: ${library.offlineTracksCount}',
-                                style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
-                              ),
-                              const SizedBox(height: 12),
-                              TextField(
-                                controller: keyCtrl,
-                                obscureText: true,
-                                style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
-                                cursorColor: DynamicsTheme.spotifyGreen,
-                                decoration: const InputDecoration(
-                                  labelText: 'Upload Key (Optional for streaming)',
-                                  labelStyle: TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
-                                  hintText: 'dyn_...',
-                                  hintStyle: TextStyle(color: DynamicsTheme.textSubtle),
-                                ),
-                              ),
-                            ],
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () {
-                                Navigator.of(dCtx).pop();
-                                library.syncCloudLibrary(silent: false);
-                              },
-                              child: const Text('Sync Now', style: TextStyle(color: DynamicsTheme.spotifyGreen)),
+                      await library.syncCloudLibrary(silent: false);
+                      if (!ctx.mounted) return;
+                      ScaffoldMessenger.of(ctx)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            backgroundColor: DynamicsTheme.darkSurface,
+                            behavior: SnackBarBehavior.floating,
+                            content: Text(
+                              library.cloudSyncError ??
+                                  'Synced Cloud library (${library.cloudTracksCount} cloud • ${library.offlineTracksCount} offline)',
+                              style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
                             ),
-                            ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: DynamicsTheme.spotifyGreen,
-                                foregroundColor: DynamicsTheme.nearBlack,
-                                shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
-                              ),
-                              onPressed: () async {
-                                if (storage.isInitialized) {
-                                  await storage.setCloudUploadKey(keyCtrl.text.trim());
-                                }
-                                if (dCtx.mounted) Navigator.of(dCtx).pop();
-                              },
-                              child: const Text('Save Key', style: TextStyle(fontWeight: FontWeight.w700)),
-                            ),
-                          ],
-                        ),
-                      );
+                          ),
+                        );
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -523,8 +475,10 @@ class ProfileScreen extends StatelessWidget {
                       child: Row(
                         children: [
                           Icon(
-                            Icons.cloud_done_rounded,
-                            color: library.cloudTracksCount > 0 || hasUploadKey
+                            library.isCloudSyncing
+                                ? Icons.cloud_sync_rounded
+                                : Icons.cloud_done_rounded,
+                            color: library.cloudTracksCount > 0
                                 ? DynamicsTheme.spotifyGreen
                                 : DynamicsTheme.textMuted,
                             size: 22,
@@ -535,7 +489,7 @@ class ProfileScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  'Dynamics Cloud (R2 + D1)',
+                                  'Dynamics Cloud Library',
                                   style: TextStyle(
                                     color: DynamicsTheme.textBase,
                                     fontSize: 14,
@@ -544,7 +498,7 @@ class ProfileScreen extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${library.cloudTracksCount} cloud • ${library.offlineTracksCount} offline • ${hasUploadKey ? 'Upload Key Set' : 'Stream & Download Ready'}',
+                                  '${library.cloudTracksCount} cloud tracks • ${library.offlineTracksCount} saved offline',
                                   style: const TextStyle(
                                     color: DynamicsTheme.textMuted,
                                     fontSize: 12,
@@ -553,7 +507,17 @@ class ProfileScreen extends StatelessWidget {
                               ],
                             ),
                           ),
-                          const Icon(Icons.chevron_right_rounded, color: DynamicsTheme.textMuted),
+                          if (library.isCloudSyncing)
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
+                              ),
+                            )
+                          else
+                            const Icon(Icons.refresh_rounded, color: DynamicsTheme.textMuted, size: 20),
                         ],
                       ),
                     ),

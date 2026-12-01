@@ -93,7 +93,6 @@ void main() {
 
       final provider = LibraryProvider(
         storageService: storage,
-        metadataService: metadataService,
       );
 
       await provider.loadSongs();
@@ -146,7 +145,6 @@ void main() {
 
       final provider = LibraryProvider(
         storageService: storage,
-        metadataService: metadataService,
       );
       await provider.loadSongs();
 
@@ -183,7 +181,6 @@ void main() {
 
       final provider = LibraryProvider(
         storageService: storage,
-        metadataService: metadataService,
       );
       await provider.loadSongs();
 

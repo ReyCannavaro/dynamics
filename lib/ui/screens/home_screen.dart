@@ -10,7 +10,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
 import '../widgets/album_art_image.dart';
 import '../widgets/dynamics_logo.dart';
-import '../widgets/import_progress_card.dart';
+import '../widgets/offline_download_card.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/song_tile.dart';
 import 'artist_detail_screen.dart';
@@ -19,7 +19,7 @@ import 'playlist_detail_screen.dart';
 
 enum HomeFilter {
   all,
-  cloud,
+  downloaded,
   playlists,
   artists,
   albums,
@@ -161,60 +161,42 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _runImport(
+  Future<void> _handleBatchDownload(
     BuildContext context,
     LibraryProvider library,
-    Future<int> Function() action,
   ) async {
-    if (library.isImporting) return;
-
-    await action();
-    if (!context.mounted) return;
-
-    final progress = library.importProgress;
-    final msg = progress.message;
-    if (msg != null && msg.isNotEmpty) {
-      final isError = progress.phase == ImportPhase.failed;
-      final isSuccess = progress.importedCount > 0;
+    if (library.isBatchDownloading) return;
+    final pending = library.streamOnlyCount;
+    if (pending == 0) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(
+          const SnackBar(
             backgroundColor: DynamicsTheme.darkSurface,
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
-            content: Row(
-              children: [
-                Icon(
-                  isError
-                      ? Icons.error_outline_rounded
-                      : (isSuccess
-                          ? Icons.check_circle_rounded
-                          : Icons.info_outline_rounded),
-                  color: isError
-                      ? Colors.redAccent
-                      : (isSuccess
-                          ? DynamicsTheme.spotifyGreen
-                          : DynamicsTheme.textMuted),
-                  size: 18,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    msg,
-                    style: const TextStyle(
-                      color: DynamicsTheme.textBase,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
+            content: Text(
+              'All cloud tracks are already saved offline!',
+              style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
             ),
           ),
         );
+      return;
     }
-    library.clearImportStatus();
+
+    final downloaded = await library.downloadAllCloudSongs();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: DynamicsTheme.darkSurface,
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            'Saved $downloaded offline tracks to app directory.',
+            style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
+          ),
+        ),
+      );
   }
 
   @override
@@ -239,7 +221,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const DynamicsLogo(fontSize: 28),
-                        if (library.isLoading && !library.isImporting)
+                        if (library.isLoading || library.isCloudSyncing)
                           const SizedBox(
                             width: 20,
                             height: 20,
@@ -252,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    // Quick Action Buttons
+                    // Quick Action Buttons (Cloud-first + Offline Download)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -266,33 +248,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             const SizedBox(width: 10),
                             PillButton(
-                              label: 'Import Files',
-                              icon: Icons.audio_file_rounded,
-                              variant: PillButtonVariant.dark,
-                              onTap: library.isImporting
-                                  ? null
-                                  : () => _runImport(context, library, library.importFiles),
-                            ),
-                          ] else ...[
-                            PillButton(
-                              label: 'Import Files',
-                              icon: Icons.audio_file_rounded,
-                              variant: PillButtonVariant.primary,
-                              onTap: library.isImporting
-                                  ? null
-                                  : () => _runImport(context, library, library.importFiles),
-                            ),
-                            const SizedBox(width: 10),
-                            PillButton(
-                              label: library.isImporting ? 'Importing...' : 'Import Folder',
-                              icon: Icons.folder_open_rounded,
-                              variant: PillButtonVariant.dark,
-                              onTap: library.isImporting
-                                  ? null
-                                  : () => _runImport(context, library, library.importFolder),
-                            ),
-                            const SizedBox(width: 10),
-                            PillButton(
                               label: library.isCloudSyncing ? 'Syncing...' : 'Sync Cloud',
                               icon: Icons.cloud_sync_rounded,
                               variant: PillButtonVariant.dark,
@@ -300,13 +255,40 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ? null
                                   : () => _handleCloudSync(context, library),
                             ),
+                          ] else ...[
+                            PillButton(
+                              label: library.isCloudSyncing ? 'Syncing...' : 'Sync Cloud',
+                              icon: Icons.cloud_sync_rounded,
+                              variant: PillButtonVariant.primary,
+                              onTap: library.isCloudSyncing
+                                  ? null
+                                  : () => _handleCloudSync(context, library),
+                            ),
+                            const SizedBox(width: 10),
+                            PillButton(
+                              label: library.isBatchDownloading
+                                  ? 'Downloading...'
+                                  : (library.streamOnlyCount > 0
+                                      ? 'Download All (${library.streamOnlyCount})'
+                                      : 'All Offline'),
+                              icon: library.streamOnlyCount > 0
+                                  ? Icons.download_for_offline_outlined
+                                  : Icons.offline_pin_rounded,
+                              variant: PillButtonVariant.dark,
+                              onTap: library.isBatchDownloading
+                                  ? null
+                                  : () => _handleBatchDownload(context, library),
+                            ),
                           ],
                         ],
                       ),
                     ),
 
-                    // Real-time folder / file import progress card
-                    ImportProgressCard(progress: library.importProgress),
+                    // Real-time batch offline download progress card
+                    OfflineDownloadCard(
+                      progress: library.batchDownloadProgress,
+                      onCancel: library.cancelBatchDownload,
+                    ),
                     const SizedBox(height: 14),
 
                     // Filter Chips Row
@@ -324,10 +306,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(width: 8),
                           _buildFilterChip(
-                            label: 'Cloud',
-                            isSelected: _currentFilter == HomeFilter.cloud,
+                            label: 'Downloaded',
+                            isSelected: _currentFilter == HomeFilter.downloaded,
                             onTap: () {
-                              setState(() => _currentFilter = HomeFilter.cloud);
+                              setState(() => _currentFilter = HomeFilter.downloaded);
                             },
                           ),
                           const SizedBox(width: 8),
@@ -469,7 +451,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Main Content: Playlists, Artists, Albums, Cloud, or Track List
+            // Main Content: Playlists, Artists, Albums, Downloaded, or Track List
             if (_currentFilter == HomeFilter.playlists)
               _buildPlaylistsSection(context, playlistProvider, library.songs)
             else if (_currentFilter == HomeFilter.artists)
@@ -479,8 +461,8 @@ class _HomeScreenState extends State<HomeScreen> {
             else ...[
               Builder(
                 builder: (context) {
-                  final visibleSongs = _currentFilter == HomeFilter.cloud
-                      ? library.songs.where((s) => s.isCloudTrack).toList()
+                  final visibleSongs = _currentFilter == HomeFilter.downloaded
+                      ? library.downloadedSongs
                       : library.songs;
 
                   if (visibleSongs.isEmpty) {
@@ -751,6 +733,7 @@ class _HomeScreenState extends State<HomeScreen> {
               tag: 'artist_${artist.name}',
               child: AlbumArtImage(
                 bytes: artist.coverArtBytes,
+                imageUrl: artist.coverArtUrl,
                 size: 52,
                 borderRadius: DynamicsTheme.radiusFullPill,
               ),
@@ -839,6 +822,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               tag: 'album_${album.name}',
                               child: AlbumArtImage(
                                 bytes: album.coverArtBytes,
+                                imageUrl: album.coverArtUrl,
                                 size: constraints.maxWidth,
                                 borderRadius: DynamicsTheme.radiusCard,
                               ),
@@ -905,6 +889,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildEmptyState(BuildContext context, LibraryProvider library) {
+    final isOfflineFilter = _currentFilter == HomeFilter.downloaded;
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32.0),
@@ -918,26 +904,28 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: DynamicsTheme.darkSurface,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.music_off_rounded,
+              child: Icon(
+                isOfflineFilter ? Icons.download_for_offline_outlined : Icons.cloud_queue_rounded,
                 size: 36,
                 color: DynamicsTheme.textMuted,
               ),
             ),
             const SizedBox(height: 20),
-            const Text(
-              'Your Library is Empty',
-              style: TextStyle(
+            Text(
+              isOfflineFilter ? 'No Downloaded Songs' : 'Your Library is Empty',
+              style: const TextStyle(
                 color: DynamicsTheme.textBase,
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Import your MP3, FLAC, or M4A music files to start listening with offline synced lyrics and zero ads.',
+            Text(
+              isOfflineFilter
+                  ? 'Download any track from the Cloud library to keep it saved inside the app for offline playback.'
+                  : 'Sync with Dynamics Cloud to stream your music library or download tracks for offline playback.',
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 color: DynamicsTheme.textMuted,
                 fontSize: 14,
                 height: 1.4,
@@ -945,12 +933,16 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 24),
             PillButton(
-              label: 'Import Music Now',
-              icon: Icons.add_rounded,
+              label: isOfflineFilter
+                  ? 'Browse Cloud Tracks'
+                  : (library.isCloudSyncing ? 'Syncing...' : 'Sync Cloud Now'),
+              icon: isOfflineFilter ? Icons.library_music_rounded : Icons.cloud_sync_rounded,
               variant: PillButtonVariant.primary,
-              onTap: library.isImporting
-                  ? null
-                  : () => _runImport(context, library, library.importFiles),
+              onTap: isOfflineFilter
+                  ? () => setState(() => _currentFilter = HomeFilter.all)
+                  : (library.isCloudSyncing
+                      ? null
+                      : () => _handleCloudSync(context, library)),
             ),
           ],
         ),

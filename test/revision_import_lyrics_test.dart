@@ -8,7 +8,7 @@ import 'package:dynamics/models/song.dart';
 import 'package:dynamics/providers/library_provider.dart';
 import 'package:dynamics/services/lyrics_service.dart';
 import 'package:dynamics/services/storage_service.dart';
-import 'package:dynamics/ui/widgets/import_progress_card.dart';
+import 'package:dynamics/ui/widgets/offline_download_card.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -189,88 +189,72 @@ void main() {
     });
   });
 
-  group('LibraryProvider Real Import Progress & Folder Validation Tests', () {
-    test('importDirectoryPath emits real scanning/importing/completed phases and skips duplicates', () async {
-      final musicDir = Directory('${tempDir.path}${Platform.pathSeparator}my_music');
-      await musicDir.create();
-      await File('${musicDir.path}${Platform.pathSeparator}Artist A - Song One.mp3').writeAsBytes([]);
-      await File('${musicDir.path}${Platform.pathSeparator}Artist B - Song Two.flac').writeAsBytes([]);
-      await File('${musicDir.path}${Platform.pathSeparator}cover.jpg').writeAsBytes([]);
-
-      final library = LibraryProvider(storageService: storage);
-      final observedPhases = <ImportPhase>[];
-      library.addListener(() {
-        observedPhases.add(library.importProgress.phase);
+  group('LibraryProvider Batch Offline Download & OfflineDownloadCard Tests', () {
+    test('downloadAllCloudSongs saves stream-only tracks locally and updates downloadedSongs', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/api/tracks') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'tracks': [
+                {
+                  'id': 't1',
+                  'title': 'Timur',
+                  'artist': 'The Adams',
+                  'album': 'Agterplaas',
+                  'durationMs': 215000,
+                  'streamUrl': 'https://example.com/stream/t1',
+                },
+                {
+                  'id': 't2',
+                  'title': 'Konservatif',
+                  'artist': 'The Adams',
+                  'album': 'v2.05',
+                  'durationMs': 200000,
+                  'streamUrl': 'https://example.com/stream/t2',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response.bytes([1, 2, 3, 4], 200, headers: {'content-type': 'audio/mpeg'});
       });
 
-      final firstImported = await library.importDirectoryPath(musicDir.path);
-      expect(firstImported, 2);
-      expect(library.totalSongsCount, 2);
-      expect(observedPhases, containsAllInOrder([ImportPhase.scanning, ImportPhase.importing, ImportPhase.completed]));
-      expect(library.importProgress.importedCount, 2);
-      expect(library.importProgress.totalCount, 2);
-      expect(library.importProgress.message, contains('2'));
-
-      // Re-import same folder: skips existing tracks cleanly
-      final secondImported = await library.importDirectoryPath(musicDir.path);
-      expect(secondImported, 0);
-      expect(library.totalSongsCount, 2);
-      expect(library.importProgress.phase, ImportPhase.completed);
-      expect(library.importProgress.skippedCount, 2);
-    });
-
-    test('importDirectoryPath validates empty audio folder and missing folder cleanly', () async {
-      final emptyDir = Directory('${tempDir.path}${Platform.pathSeparator}empty_folder');
-      await emptyDir.create();
-      await File('${emptyDir.path}${Platform.pathSeparator}readme.txt').writeAsString('hi');
-
       final library = LibraryProvider(storageService: storage);
+      await library.syncCloudLibrary(httpClient: mockClient);
+      expect(library.streamOnlyCount, 2);
+      expect(library.downloadedSongs, isEmpty);
 
-      final emptyResult = await library.importDirectoryPath(emptyDir.path);
-      expect(emptyResult, 0);
-      expect(library.importProgress.phase, ImportPhase.completed);
-      expect(library.importProgress.message, contains('Tidak ada file audio'));
-
-      final missingResult = await library.importDirectoryPath('${tempDir.path}${Platform.pathSeparator}nope');
-      expect(missingResult, 0);
-      expect(library.importProgress.phase, ImportPhase.failed);
-      expect(library.importProgress.message, contains('tidak ditemukan'));
+      final count = await library.downloadAllCloudSongs(
+        targetDirOverride: tempDir,
+        httpClient: mockClient,
+      );
+      expect(count, 2);
+      expect(library.streamOnlyCount, 0);
+      expect(library.offlineTracksCount, 2);
+      expect(library.downloadedSongs.length, 2);
     });
 
-    testWidgets('ImportProgressCard renders scanning and importing progress cleanly', (tester) async {
+    testWidgets('OfflineDownloadCard renders active download progress cleanly', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: Column(
-              children: [
-                ImportProgressCard(
-                  progress: ImportProgress(
-                    phase: ImportPhase.scanning,
-                    discoveredCount: 14,
-                  ),
-                ),
-                ImportProgressCard(
-                  progress: ImportProgress(
-                    phase: ImportPhase.importing,
-                    processedCount: 3,
-                    totalCount: 10,
-                    importedCount: 2,
-                    skippedCount: 1,
-                    currentFileName: 'Kalah Lagi.mp3',
-                  ),
-                ),
-              ],
+            body: OfflineDownloadCard(
+              progress: BatchDownloadProgress(
+                isActive: true,
+                completedCount: 3,
+                totalCount: 10,
+                currentTitle: 'Biru Baru - Kalah Lagi',
+              ),
             ),
           ),
         ),
       );
 
-      expect(find.text('Scanning Folder...'), findsOneWidget);
-      expect(find.text('14 audio files discovered'), findsOneWidget);
-      expect(find.text('Importing Songs (3/10)'), findsOneWidget);
+      expect(find.text('Downloading Offline (3/10)'), findsOneWidget);
       expect(find.text('30%'), findsOneWidget);
-      expect(find.text('Kalah Lagi.mp3'), findsOneWidget);
-      expect(find.text('Added: 2  •  Skipped: 1'), findsOneWidget);
+      expect(find.text('Biru Baru - Kalah Lagi'), findsOneWidget);
     });
   });
 }

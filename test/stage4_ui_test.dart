@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import 'package:dynamics/core/theme.dart';
 import 'package:dynamics/models/song.dart';
 import 'package:dynamics/services/storage_service.dart';
-import 'package:dynamics/services/metadata_service.dart';
 import 'package:dynamics/providers/library_provider.dart';
 import 'package:dynamics/providers/player_provider.dart';
 import 'package:dynamics/providers/profile_provider.dart';
@@ -138,7 +137,6 @@ void main() {
     testWidgets('HomeScreen shows empty state when library has no tracks', (tester) async {
       final libraryProvider = LibraryProvider(
         storageService: storage,
-        metadataService: MetadataService.instance,
       );
       final playerProvider = PlayerProvider(storageService: storage);
 
@@ -157,14 +155,13 @@ void main() {
 
       expect(find.text('Your Library is Empty'), findsOneWidget);
       expect(find.text('dynamics'), findsOneWidget);
-      expect(find.text('IMPORT FILES'), findsOneWidget);
-      expect(find.text('IMPORT FOLDER'), findsOneWidget);
+      expect(find.text('SYNC CLOUD'), findsOneWidget);
+      expect(find.text('ALL OFFLINE'), findsOneWidget);
     });
 
     testWidgets('MainScaffold switches navigation tabs', (tester) async {
       final libraryProvider = LibraryProvider(
         storageService: storage,
-        metadataService: MetadataService.instance,
       );
       final playerProvider = PlayerProvider(storageService: storage);
       final profileProvider = ProfileProvider(storageService: storage);

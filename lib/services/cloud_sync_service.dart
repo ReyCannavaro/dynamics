@@ -9,8 +9,8 @@ import '../core/constants.dart';
 import '../models/song.dart';
 import 'storage_service.dart';
 
-/// Synchronizes Dynamics track catalog, streaming URLs, offline downloads, and
-/// uploads with Cloudflare Worker (`dynamics-cloud-api`) backed by R2 + D1.
+/// Synchronizes Dynamics global track catalog, streaming URLs, and in-app offline
+/// downloads with Cloudflare Worker (`dynamics-cloud-api`) backed by R2 + D1.
 class CloudSyncService {
   static CloudSyncService? _instance;
   static CloudSyncService get instance {
@@ -108,8 +108,8 @@ class CloudSyncService {
     }
   }
 
-  /// Downloads a cloud-only track (and optional cover art) to device storage for
-  /// permanent offline playback, emitting progress fractions from `0.0` to `1.0`.
+  /// Downloads a cloud track (and cover art) into the app's internal documents
+  /// directory (`cloud_downloads/`) so it plays 100% offline.
   Future<Song> downloadCloudTrack(
     Song song, {
     Directory? targetDirOverride,
@@ -161,7 +161,7 @@ class CloudSyncService {
         await sink.close();
       }
 
-      // Download cover art too so offline mode displays album artwork cleanly
+      // Download cover art so offline playback renders artwork with zero network
       Uint8List? coverBytes = song.coverArtBytes;
       if ((coverBytes == null || coverBytes.isEmpty) &&
           song.remoteCoverUrl != null &&
@@ -183,127 +183,6 @@ class CloudSyncService {
         filePath: outFile.path,
         coverArtBytes: coverBytes,
       );
-    } finally {
-      if (ownsClient) {
-        httpClient.close();
-      }
-    }
-  }
-
-  /// Uploads a local audio track (plus embedded cover art & cached lyrics) to
-  /// Cloudflare R2 + D1 so it becomes streamable across all devices.
-  Future<Song> uploadLocalTrack(
-    Song song, {
-    required String uploadKey,
-    String uploadedBy = 'rey',
-    String? lyrics,
-    String? baseUrlOverride,
-    http.Client? client,
-  }) async {
-    if (!song.isDownloadedLocally || !File(song.filePath).existsSync()) {
-      throw StateError('Local audio file does not exist for "${song.title}".');
-    }
-    if (uploadKey.trim().isEmpty) {
-      throw StateError('Upload key is required to upload songs to Cloudflare R2.');
-    }
-
-    final baseUrl = _normalizeBaseUrl(baseUrlOverride ?? _resolvedBaseUrl);
-    final uri = Uri.parse('$baseUrl/api/tracks');
-    final ownsClient = client == null;
-    final httpClient = client ?? http.Client();
-
-    try {
-      final request = http.MultipartRequest('POST', uri);
-      request.headers.addAll({
-        ..._defaultHeaders,
-        'X-Dynamics-Key': uploadKey.trim(),
-      });
-
-      final cloudTrackId = song.cloudId ?? song.id;
-      request.fields['id'] = cloudTrackId;
-      request.fields['title'] = song.title;
-      request.fields['artist'] = song.artist;
-      request.fields['album'] = song.album;
-      request.fields['durationMs'] = song.durationMs.toString();
-      request.fields['uploadedBy'] = uploadedBy;
-
-      final cachedLyrics = lyrics ??
-          (_storage.isInitialized ? _storage.getCachedLyrics(song.id) : null);
-      if (cachedLyrics != null && cachedLyrics.trim().isNotEmpty) {
-        request.fields['lyrics'] = cachedLyrics.trim();
-      }
-
-      request.files.add(await http.MultipartFile.fromPath('audio', song.filePath));
-
-      if (song.coverArtBytes != null && song.coverArtBytes!.isNotEmpty) {
-        request.files.add(
-          http.MultipartFile.fromBytes(
-            'cover',
-            song.coverArtBytes!,
-            filename: 'cover.jpg',
-          ),
-        );
-      }
-
-      final streamedResponse =
-          await httpClient.send(request).timeout(const Duration(seconds: 120));
-      final bodyText = await streamedResponse.stream.bytesToString();
-
-      if (streamedResponse.statusCode != 200 && streamedResponse.statusCode != 201) {
-        throw HttpException(
-          'Upload failed (${streamedResponse.statusCode}): $bodyText',
-          uri: uri,
-        );
-      }
-
-      final decoded = jsonDecode(bodyText) as Map<String, dynamic>;
-      final track = decoded['track'] as Map<String, dynamic>? ?? const {};
-      final resolvedId = (track['id'] as String?) ?? cloudTrackId;
-      final streamUrl = (track['streamUrl'] as String?) ??
-          '$baseUrl/stream/${Uri.encodeComponent(resolvedId)}';
-      final coverUrl = track['coverUrl'] as String?;
-
-      return song.copyWith(
-        cloudId: resolvedId,
-        remoteUrl: streamUrl,
-        remoteCoverUrl: coverUrl,
-      );
-    } finally {
-      if (ownsClient) {
-        httpClient.close();
-      }
-    }
-  }
-
-  /// Deletes a track from Cloudflare R2 and D1.
-  Future<void> deleteCloudTrack(
-    String cloudId, {
-    required String uploadKey,
-    String? baseUrlOverride,
-    http.Client? client,
-  }) async {
-    final baseUrl = _normalizeBaseUrl(baseUrlOverride ?? _resolvedBaseUrl);
-    final uri = Uri.parse('$baseUrl/api/tracks/${Uri.encodeComponent(cloudId)}');
-    final ownsClient = client == null;
-    final httpClient = client ?? http.Client();
-
-    try {
-      final response = await httpClient
-          .delete(
-            uri,
-            headers: {
-              ..._defaultHeaders,
-              'X-Dynamics-Key': uploadKey.trim(),
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode != 200) {
-        throw HttpException(
-          'Delete cloud track failed (${response.statusCode}): ${response.body}',
-          uri: uri,
-        );
-      }
     } finally {
       if (ownsClient) {
         httpClient.close();
