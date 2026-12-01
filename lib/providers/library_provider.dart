@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 
@@ -6,6 +8,48 @@ import '../core/constants.dart';
 import '../models/song.dart';
 import '../services/metadata_service.dart';
 import '../services/storage_service.dart';
+
+enum ImportPhase {
+  idle,
+  scanning,
+  importing,
+  saving,
+  completed,
+  failed,
+}
+
+/// Real-time progress snapshot for folder & file audio imports.
+class ImportProgress {
+  final ImportPhase phase;
+  final int discoveredCount;
+  final int processedCount;
+  final int totalCount;
+  final int importedCount;
+  final int skippedCount;
+  final String currentFileName;
+  final String? message;
+
+  const ImportProgress({
+    this.phase = ImportPhase.idle,
+    this.discoveredCount = 0,
+    this.processedCount = 0,
+    this.totalCount = 0,
+    this.importedCount = 0,
+    this.skippedCount = 0,
+    this.currentFileName = '',
+    this.message,
+  });
+
+  const ImportProgress.idle() : this();
+
+  bool get isActive =>
+      phase == ImportPhase.scanning ||
+      phase == ImportPhase.importing ||
+      phase == ImportPhase.saving;
+
+  double? get fraction =>
+      totalCount > 0 ? (processedCount / totalCount).clamp(0.0, 1.0) : null;
+}
 
 enum SortOption {
   dateAdded,
@@ -54,6 +98,7 @@ class LibraryProvider extends ChangeNotifier {
 
   List<Song> _songs = [];
   bool _isLoading = false;
+  ImportProgress _importProgress = const ImportProgress.idle();
   String _searchQuery = '';
   SortOption _sortOption = SortOption.dateAdded;
 
@@ -66,9 +111,20 @@ class LibraryProvider extends ChangeNotifier {
   }
 
   bool get isLoading => _isLoading;
+  ImportProgress get importProgress => _importProgress;
+  bool get isImporting => _importProgress.isActive;
   String get searchQuery => _searchQuery;
   SortOption get sortOption => _sortOption;
   int get totalSongsCount => _songs.length;
+
+  /// Clears completion/failure import status banner/toast flag
+  void clearImportStatus() {
+    if (_importProgress.phase == ImportPhase.completed ||
+        _importProgress.phase == ImportPhase.failed) {
+      _importProgress = const ImportProgress.idle();
+      notifyListeners();
+    }
+  }
 
   /// Returns sorted and search-filtered songs for the UI
   List<Song> get songs {
@@ -126,6 +182,8 @@ class LibraryProvider extends ChangeNotifier {
 
   /// Import one or multiple audio files via file picker
   Future<int> importFiles() async {
+    if (isImporting) return 0;
+
     try {
       final pickedFiles = await FilePicker.pickFiles(
         type: FileType.custom,
@@ -135,15 +193,18 @@ class LibraryProvider extends ChangeNotifier {
       if (pickedFiles.isEmpty) return 0;
 
       final paths = pickedFiles.map((f) => f.path).whereType<String>().toList();
-      return await _processAndSavePaths(paths);
+      return await processPaths(paths);
     } catch (e) {
       debugPrint('Error picking files: $e');
+      _setImportFailed('Gagal memilih file audio: $e');
       return 0;
     }
   }
 
-  /// Pick and scan an entire folder recursively for audio files
+  /// Pick and scan an entire folder recursively for audio files with live progress
   Future<int> importFolder() async {
+    if (isImporting) return 0;
+
     try {
       final uri = await FilePicker.pickDirectory();
       if (uri == null) return 0;
@@ -152,58 +213,205 @@ class LibraryProvider extends ChangeNotifier {
           ? uri.toFilePath()
           : uri.path;
 
-      final dir = Directory(directoryPath);
-      if (!dir.existsSync()) return 0;
-
-      final paths = <String>[];
-      final allowed = DynamicsConstants.supportedAudioExtensions.map((e) => '.$e').toSet();
-
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          final ext = entity.path.toLowerCase();
-          if (allowed.any((a) => ext.endsWith(a))) {
-            paths.add(entity.path);
-          }
-        }
-      }
-
-      return await _processAndSavePaths(paths);
+      return await importDirectoryPath(directoryPath);
     } catch (e) {
       debugPrint('Error importing folder: $e');
+      _setImportFailed('Gagal memindai folder: $e');
       return 0;
     }
   }
 
-  /// Helper to extract metadata and persist newly found audio paths
-  Future<int> _processAndSavePaths(List<String> paths) async {
+  /// Scans [directoryPath] recursively for supported audio files and imports them
+  /// while publishing live scanning, extraction, and saving progress.
+  Future<int> importDirectoryPath(String directoryPath) async {
+    if (isImporting) return 0;
+
+    final dir = Directory(directoryPath);
+    if (!dir.existsSync()) {
+      _setImportFailed('Folder tidak ditemukan atau tidak dapat diakses.');
+      return 0;
+    }
+
+    _isLoading = true;
+    _importProgress = const ImportProgress(
+      phase: ImportPhase.scanning,
+      message: 'Memindai folder musik...',
+    );
+    notifyListeners();
+    await Future<void>.delayed(Duration.zero);
+
+    try {
+      final paths = <String>[];
+      final allowed =
+          DynamicsConstants.supportedAudioExtensions.map((e) => '.$e').toSet();
+
+      var scannedEntries = 0;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          final lowerPath = entity.path.toLowerCase();
+          if (allowed.any((ext) => lowerPath.endsWith(ext))) {
+            paths.add(entity.path);
+          }
+        }
+        scannedEntries++;
+        // Yield every 8 entries so UI scanning animation & file counter remain responsive
+        if (scannedEntries % 8 == 0) {
+          _importProgress = ImportProgress(
+            phase: ImportPhase.scanning,
+            discoveredCount: paths.length,
+            currentFileName: entity.path.split(Platform.pathSeparator).last,
+            message: 'Memindai folder... ${paths.length} lagu ditemukan',
+          );
+          notifyListeners();
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+
+      if (paths.isEmpty) {
+        _isLoading = false;
+        _importProgress = const ImportProgress(
+          phase: ImportPhase.completed,
+          discoveredCount: 0,
+          totalCount: 0,
+          importedCount: 0,
+          message:
+              'Tidak ada file audio (.mp3, .flac, .m4a, .wav, .aac, .ogg) di folder tersebut.',
+        );
+        notifyListeners();
+        return 0;
+      }
+
+      return await processPaths(paths);
+    } catch (e) {
+      debugPrint('Error scanning folder $directoryPath: $e');
+      _setImportFailed('Gagal membaca isi folder: $e');
+      return 0;
+    }
+  }
+
+  /// Extracts metadata and persists newly found audio [paths] with per-track progress.
+  Future<int> processPaths(List<String> paths) async {
     if (paths.isEmpty) return 0;
 
     _isLoading = true;
-    notifyListeners();
-
+    final total = paths.length;
     final existingIds = _songs.map((s) => s.id).toSet();
-    final newSongs = <Song>[];
+    final batchSongs = <Song>[];
+    int importedCount = 0;
+    int skippedCount = 0;
 
-    for (final path in paths) {
-      try {
-        final song = await _metadataService.extractMetadata(path);
-        if (!existingIds.contains(song.id)) {
-          newSongs.add(song);
-          existingIds.add(song.id);
-        }
-      } catch (e) {
-        debugPrint('Could not extract metadata for $path: $e');
-      }
-    }
-
-    if (newSongs.isNotEmpty) {
-      await _storageService.saveSongs(newSongs);
-      _songs.addAll(newSongs);
-    }
-
-    _isLoading = false;
+    _importProgress = ImportProgress(
+      phase: ImportPhase.importing,
+      discoveredCount: total,
+      processedCount: 0,
+      totalCount: total,
+      message: 'Mempersiapkan impor $total lagu...',
+    );
     notifyListeners();
-    return newSongs.length;
+    await Future<void>.delayed(Duration.zero);
+
+    try {
+      for (int i = 0; i < paths.length; i++) {
+        final path = paths[i];
+        final fileName = _basenameOf(path);
+
+        _importProgress = ImportProgress(
+          phase: ImportPhase.importing,
+          discoveredCount: total,
+          processedCount: i,
+          totalCount: total,
+          importedCount: importedCount,
+          skippedCount: skippedCount,
+          currentFileName: fileName,
+          message: 'Memuat ${i + 1}/$total • $fileName',
+        );
+        notifyListeners();
+        await Future<void>.delayed(Duration.zero);
+
+        final deterministicId = sha1.convert(utf8.encode(path)).toString();
+        if (existingIds.contains(deterministicId)) {
+          skippedCount++;
+          continue;
+        }
+
+        try {
+          final song = await _metadataService.extractMetadata(path);
+          if (!existingIds.contains(song.id)) {
+            batchSongs.add(song);
+            existingIds.add(song.id);
+            importedCount++;
+          } else {
+            skippedCount++;
+          }
+        } catch (e) {
+          debugPrint('Could not extract metadata for $path: $e');
+          skippedCount++;
+        }
+
+        // Flush batches periodically so large folders update library progressively
+        if (batchSongs.length >= 15) {
+          await _storageService.saveSongs(batchSongs);
+          _songs.addAll(batchSongs);
+          batchSongs.clear();
+          notifyListeners();
+        }
+      }
+
+      if (batchSongs.isNotEmpty) {
+        _importProgress = ImportProgress(
+          phase: ImportPhase.saving,
+          discoveredCount: total,
+          processedCount: total,
+          totalCount: total,
+          importedCount: importedCount,
+          skippedCount: skippedCount,
+          message: 'Menyimpan $importedCount lagu ke library...',
+        );
+        notifyListeners();
+        await _storageService.saveSongs(batchSongs);
+        _songs.addAll(batchSongs);
+        batchSongs.clear();
+      }
+
+      final summaryMessage = importedCount > 0
+          ? (skippedCount > 0
+              ? 'Berhasil mengimpor $importedCount lagu baru ($skippedCount sudah ada)'
+              : 'Berhasil mengimpor $importedCount lagu baru')
+          : 'Semua $skippedCount lagu sudah ada di library';
+
+      _isLoading = false;
+      _importProgress = ImportProgress(
+        phase: ImportPhase.completed,
+        discoveredCount: total,
+        processedCount: total,
+        totalCount: total,
+        importedCount: importedCount,
+        skippedCount: skippedCount,
+        message: summaryMessage,
+      );
+      notifyListeners();
+      return importedCount;
+    } catch (e) {
+      debugPrint('Error processing audio paths: $e');
+      _setImportFailed('Terjadi kesalahan saat mengimpor lagu: $e');
+      return importedCount;
+    }
+  }
+
+  void _setImportFailed(String message) {
+    _isLoading = false;
+    _importProgress = ImportProgress(
+      phase: ImportPhase.failed,
+      message: message,
+    );
+    notifyListeners();
+  }
+
+  static String _basenameOf(String filePath) {
+    final segments = filePath.split(RegExp(r'[/\\]'));
+    return segments.isNotEmpty && segments.last.isNotEmpty
+        ? segments.last
+        : filePath;
   }
 
   /// Delete a song from storage and library

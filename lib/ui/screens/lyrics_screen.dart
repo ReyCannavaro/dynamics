@@ -49,15 +49,32 @@ class _LyricsScreenState extends State<LyricsScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant LyricsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id) {
+      _lastActiveIndex = -1;
+      _backdropColor = AlbumColorExtractor.getCachedColor(widget.song.id) ??
+          DynamicsTheme.nearBlack;
+      _resolveBackdropColor();
+      _fetchLyrics();
+    }
+  }
+
+  @override
   void dispose() {
     _scrollController.dispose();
     super.dispose();
   }
 
-  Future<void> _fetchLyrics() async {
+  Future<void> _fetchLyrics({bool forceRefresh = false}) async {
     setState(() => _isLoading = true);
 
-    final raw = await _lyricsService.getLyrics(widget.song);
+    final playerDurationMs = context.read<PlayerProvider>().duration.inMilliseconds;
+    final raw = await _lyricsService.getLyrics(
+      widget.song,
+      fallbackDurationMs: playerDurationMs,
+      forceRefresh: forceRefresh,
+    );
 
     if (mounted) {
       setState(() {
@@ -304,7 +321,7 @@ class _LyricsScreenState extends State<LyricsScreen> {
             ),
             const SizedBox(height: 20),
             TextButton.icon(
-              onPressed: _fetchLyrics,
+              onPressed: () => _fetchLyrics(forceRefresh: true),
               icon: const Icon(Icons.refresh_rounded, color: DynamicsTheme.spotifyGreen, size: 18),
               label: const Text(
                 'RETRY SEARCH',

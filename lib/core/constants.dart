@@ -23,6 +23,7 @@ class DynamicsConstants {
 
   // --- API ENDPOINTS ---
   static const String lrclibApiBase = 'https://lrclib.net/api/get';
+  static const String lrclibSearchApiBase = 'https://lrclib.net/api/search';
   static const String itunesSearchApiBase = 'https://itunes.apple.com/search';
 
   // --- DEFAULTS ---

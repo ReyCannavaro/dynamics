@@ -10,6 +10,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
 import '../widgets/album_art_image.dart';
 import '../widgets/dynamics_logo.dart';
+import '../widgets/import_progress_card.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/song_tile.dart';
 import 'artist_detail_screen.dart';
@@ -125,6 +126,62 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _runImport(
+    BuildContext context,
+    LibraryProvider library,
+    Future<int> Function() action,
+  ) async {
+    if (library.isImporting) return;
+
+    await action();
+    if (!context.mounted) return;
+
+    final progress = library.importProgress;
+    final msg = progress.message;
+    if (msg != null && msg.isNotEmpty) {
+      final isError = progress.phase == ImportPhase.failed;
+      final isSuccess = progress.importedCount > 0;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: DynamicsTheme.darkSurface,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
+            content: Row(
+              children: [
+                Icon(
+                  isError
+                      ? Icons.error_outline_rounded
+                      : (isSuccess
+                          ? Icons.check_circle_rounded
+                          : Icons.info_outline_rounded),
+                  color: isError
+                      ? Colors.redAccent
+                      : (isSuccess
+                          ? DynamicsTheme.spotifyGreen
+                          : DynamicsTheme.textMuted),
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    msg,
+                    style: const TextStyle(
+                      color: DynamicsTheme.textBase,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    }
+    library.clearImportStatus();
+  }
+
   @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryProvider>();
@@ -147,7 +204,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const DynamicsLogo(fontSize: 28),
-                        if (library.isLoading)
+                        if (library.isLoading && !library.isImporting)
                           const SizedBox(
                             width: 20,
                             height: 20,
@@ -177,26 +234,35 @@ class _HomeScreenState extends State<HomeScreen> {
                               label: 'Import Files',
                               icon: Icons.audio_file_rounded,
                               variant: PillButtonVariant.dark,
-                              onTap: () => library.importFiles(),
+                              onTap: library.isImporting
+                                  ? null
+                                  : () => _runImport(context, library, library.importFiles),
                             ),
                           ] else ...[
                             PillButton(
                               label: 'Import Files',
                               icon: Icons.audio_file_rounded,
                               variant: PillButtonVariant.primary,
-                              onTap: () => library.importFiles(),
+                              onTap: library.isImporting
+                                  ? null
+                                  : () => _runImport(context, library, library.importFiles),
                             ),
                             const SizedBox(width: 10),
                             PillButton(
-                              label: 'Import Folder',
+                              label: library.isImporting ? 'Importing...' : 'Import Folder',
                               icon: Icons.folder_open_rounded,
                               variant: PillButtonVariant.dark,
-                              onTap: () => library.importFolder(),
+                              onTap: library.isImporting
+                                  ? null
+                                  : () => _runImport(context, library, library.importFolder),
                             ),
                           ],
                         ],
                       ),
                     ),
+
+                    // Real-time folder / file import progress card
+                    ImportProgressCard(progress: library.importProgress),
                     const SizedBox(height: 14),
 
                     // Filter Chips Row
@@ -819,7 +885,9 @@ class _HomeScreenState extends State<HomeScreen> {
               label: 'Import Music Now',
               icon: Icons.add_rounded,
               variant: PillButtonVariant.primary,
-              onTap: () => library.importFiles(),
+              onTap: library.isImporting
+                  ? null
+                  : () => _runImport(context, library, library.importFiles),
             ),
           ],
         ),
