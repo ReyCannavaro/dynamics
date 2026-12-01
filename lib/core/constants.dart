@@ -20,8 +20,11 @@ class DynamicsConstants {
   static const String keyEqBands = 'eq_bands';
   static const String keyPlaybackSpeed = 'playback_speed';
   static const String keyCrossfadeSeconds = 'crossfade_seconds';
+  static const String keyCloudUploadKey = 'cloud_upload_key';
+  static const String keyCloudApiUrl = 'cloud_api_url';
 
   // --- API ENDPOINTS ---
+  static const String cloudApiBaseUrl = 'https://dynamics-cloud-api.dynamics-rey.workers.dev';
   static const String lrclibApiBase = 'https://lrclib.net/api/get';
   static const String lrclibSearchApiBase = 'https://lrclib.net/api/search';
   static const String itunesSearchApiBase = 'https://itunes.apple.com/search';

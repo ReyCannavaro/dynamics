@@ -193,6 +193,18 @@ class AudioPlayerService {
     }
   }
 
+  /// Resolves the best playable URI for [song]: local file when downloaded/offline,
+  /// otherwise remote HTTPS stream URL from Cloudflare R2.
+  Uri _resolveAudioUri(Song song) {
+    if (song.isDownloadedLocally && File(song.filePath).existsSync()) {
+      return Uri.file(song.filePath);
+    }
+    if (song.remoteUrl != null && song.remoteUrl!.isNotEmpty) {
+      return Uri.parse(song.remoteUrl!);
+    }
+    return Uri.file(song.filePath);
+  }
+
   /// Converts a [Song] to a JustAudio [AudioSource] tagged with [MediaItem]
   Future<AudioSource> _createAudioSource(Song song) async {
     Uri? artUri;
@@ -208,6 +220,8 @@ class AudioPlayerService {
       } catch (e) {
         debugPrint('Failed to write art file for notification: $e');
       }
+    } else if (song.remoteCoverUrl != null && song.remoteCoverUrl!.isNotEmpty) {
+      artUri = Uri.parse(song.remoteCoverUrl!);
     }
 
     final mediaItem = MediaItem(
@@ -219,8 +233,12 @@ class AudioPlayerService {
       artUri: artUri,
     );
 
+    final uri = _resolveAudioUri(song);
     return AudioSource.uri(
-      Uri.file(song.filePath),
+      uri,
+      headers: uri.scheme.startsWith('http')
+          ? const {'User-Agent': 'Dynamics/1.0.0'}
+          : null,
       tag: mediaItem,
     );
   }
@@ -288,7 +306,7 @@ class AudioPlayerService {
     try {
       _outgoingPlayer ??= AudioPlayer();
       await _outgoingPlayer!.setAudioSource(
-        AudioSource.uri(Uri.file(outgoingSong.filePath)),
+        AudioSource.uri(_resolveAudioUri(outgoingSong)),
         initialPosition: outgoingPos,
       );
       await _outgoingPlayer!.setVolume(1.0);

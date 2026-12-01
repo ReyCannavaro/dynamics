@@ -439,6 +439,127 @@ class ProfileScreen extends StatelessWidget {
                   );
                 },
               ),
+              const SizedBox(height: 12),
+
+              // Cloud Library (Cloudflare R2 + D1) Quick Card
+              Builder(
+                builder: (ctx) {
+                  final library = ctx.watch<LibraryProvider?>();
+                  if (library == null) return const SizedBox.shrink();
+                  final storage = StorageService.instance;
+                  final hasUploadKey =
+                      storage.isInitialized && storage.getCloudUploadKey().isNotEmpty;
+
+                  return InkWell(
+                    borderRadius: DynamicsTheme.radiusCard,
+                    onTap: () async {
+                      final keyCtrl = TextEditingController(
+                        text: storage.isInitialized ? storage.getCloudUploadKey() : '',
+                      );
+                      await showDialog(
+                        context: ctx,
+                        builder: (dCtx) => AlertDialog(
+                          backgroundColor: DynamicsTheme.darkSurface,
+                          shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
+                          title: const Text(
+                            'Cloudflare R2 Settings',
+                            style: TextStyle(color: DynamicsTheme.textBase, fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Tracks in Cloud: ${library.cloudTracksCount} • Local/Offline: ${library.offlineTracksCount}',
+                                style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: keyCtrl,
+                                obscureText: true,
+                                style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
+                                cursorColor: DynamicsTheme.spotifyGreen,
+                                decoration: const InputDecoration(
+                                  labelText: 'Upload Key (Optional for streaming)',
+                                  labelStyle: TextStyle(color: DynamicsTheme.textMuted, fontSize: 12),
+                                  hintText: 'dyn_...',
+                                  hintStyle: TextStyle(color: DynamicsTheme.textSubtle),
+                                ),
+                              ),
+                            ],
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () {
+                                Navigator.of(dCtx).pop();
+                                library.syncCloudLibrary(silent: false);
+                              },
+                              child: const Text('Sync Now', style: TextStyle(color: DynamicsTheme.spotifyGreen)),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: DynamicsTheme.spotifyGreen,
+                                foregroundColor: DynamicsTheme.nearBlack,
+                                shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
+                              ),
+                              onPressed: () async {
+                                if (storage.isInitialized) {
+                                  await storage.setCloudUploadKey(keyCtrl.text.trim());
+                                }
+                                if (dCtx.mounted) Navigator.of(dCtx).pop();
+                              },
+                              child: const Text('Save Key', style: TextStyle(fontWeight: FontWeight.w700)),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: DynamicsTheme.darkSurface,
+                        borderRadius: DynamicsTheme.radiusCard,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.cloud_done_rounded,
+                            color: library.cloudTracksCount > 0 || hasUploadKey
+                                ? DynamicsTheme.spotifyGreen
+                                : DynamicsTheme.textMuted,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Dynamics Cloud (R2 + D1)',
+                                  style: TextStyle(
+                                    color: DynamicsTheme.textBase,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${library.cloudTracksCount} cloud • ${library.offlineTracksCount} offline • ${hasUploadKey ? 'Upload Key Set' : 'Stream & Download Ready'}',
+                                  style: const TextStyle(
+                                    color: DynamicsTheme.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, color: DynamicsTheme.textMuted),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               const SizedBox(height: 24),
 
               // Top 5 Most Played Tracks

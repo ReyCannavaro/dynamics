@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/constants.dart';
 import '../models/song.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/metadata_service.dart';
 import '../services/storage_service.dart';
 
@@ -95,9 +97,14 @@ class AlbumSummary {
 class LibraryProvider extends ChangeNotifier {
   final StorageService _storageService;
   final MetadataService _metadataService;
+  final CloudSyncService _cloudSyncService;
 
   List<Song> _songs = [];
   bool _isLoading = false;
+  bool _isCloudSyncing = false;
+  String? _cloudSyncError;
+  final Map<String, double> _downloadProgress = {};
+  final Set<String> _uploadingSongIds = {};
   ImportProgress _importProgress = const ImportProgress.idle();
   String _searchQuery = '';
   SortOption _sortOption = SortOption.dateAdded;
@@ -105,23 +112,223 @@ class LibraryProvider extends ChangeNotifier {
   LibraryProvider({
     StorageService? storageService,
     MetadataService? metadataService,
+    CloudSyncService? cloudSyncService,
   })  : _storageService = storageService ?? StorageService.instance,
-        _metadataService = metadataService ?? MetadataService.instance {
+        _metadataService = metadataService ?? MetadataService.instance,
+        _cloudSyncService = cloudSyncService ?? CloudSyncService.instance {
     loadSongs();
   }
 
   bool get isLoading => _isLoading;
+  bool get isCloudSyncing => _isCloudSyncing;
+  String? get cloudSyncError => _cloudSyncError;
+  double? downloadProgressFor(String songId) => _downloadProgress[songId];
+  bool isDownloading(String songId) => _downloadProgress.containsKey(songId);
+  bool isUploading(String songId) => _uploadingSongIds.contains(songId);
   ImportProgress get importProgress => _importProgress;
   bool get isImporting => _importProgress.isActive;
   String get searchQuery => _searchQuery;
   SortOption get sortOption => _sortOption;
   int get totalSongsCount => _songs.length;
+  int get cloudTracksCount => _songs.where((s) => s.isCloudTrack).length;
+  int get offlineTracksCount => _songs.where((s) => s.isDownloadedLocally).length;
 
   /// Clears completion/failure import status banner/toast flag
   void clearImportStatus() {
     if (_importProgress.phase == ImportPhase.completed ||
         _importProgress.phase == ImportPhase.failed) {
       _importProgress = const ImportProgress.idle();
+      notifyListeners();
+    }
+  }
+
+  /// Fetches catalog from Cloudflare D1 + R2 and merges seamlessly into the local library.
+  /// Preserves local file paths, favorites, play counts, and timestamps.
+  Future<int> syncCloudLibrary({
+    bool silent = false,
+    dynamic httpClient,
+  }) async {
+    if (_isCloudSyncing) return 0;
+
+    _isCloudSyncing = true;
+    _cloudSyncError = null;
+    if (!silent) notifyListeners();
+
+    try {
+      final remoteTracks = await _cloudSyncService.fetchCloudTracks(
+        client: httpClient,
+      );
+
+      final existingByCloudId = <String, int>{};
+      final existingByIdentity = <String, int>{};
+      for (int i = 0; i < _songs.length; i++) {
+        final s = _songs[i];
+        if (s.cloudId != null && s.cloudId!.isNotEmpty) {
+          existingByCloudId[s.cloudId!] = i;
+        }
+        final identity = '${s.title.trim().toLowerCase()}::${s.artist.trim().toLowerCase()}';
+        existingByIdentity[identity] = i;
+      }
+
+      final remoteCloudIds = <String>{};
+      final toPersist = <Song>[];
+      int addedCount = 0;
+
+      for (final remote in remoteTracks) {
+        final rCloudId = remote.cloudId;
+        if (rCloudId != null) remoteCloudIds.add(rCloudId);
+
+        final identity =
+            '${remote.title.trim().toLowerCase()}::${remote.artist.trim().toLowerCase()}';
+        final existingIdx = (rCloudId != null ? existingByCloudId[rCloudId] : null) ??
+            existingByIdentity[identity];
+
+        if (existingIdx != null) {
+          final existing = _songs[existingIdx];
+          final merged = existing.copyWith(
+            cloudId: rCloudId ?? existing.cloudId,
+            remoteUrl: remote.remoteUrl,
+            remoteCoverUrl: remote.remoteCoverUrl,
+            durationMs: existing.durationMs > 0 ? existing.durationMs : remote.durationMs,
+          );
+          _songs[existingIdx] = merged;
+          toPersist.add(merged);
+        } else {
+          _songs.add(remote);
+          toPersist.add(remote);
+          addedCount++;
+        }
+      }
+
+      // Clean up stream-only tracks removed from cloud (keep local/downloaded tracks intact)
+      final staleIds = <String>[];
+      _songs.removeWhere((s) {
+        if (s.isStreamOnly && s.cloudId != null && !remoteCloudIds.contains(s.cloudId)) {
+          staleIds.add(s.id);
+          return true;
+        }
+        return false;
+      });
+
+      if (_storageService.isInitialized) {
+        if (toPersist.isNotEmpty) {
+          await _storageService.saveSongs(toPersist);
+        }
+        for (final staleId in staleIds) {
+          await _storageService.deleteSong(staleId);
+        }
+      }
+
+      return addedCount;
+    } catch (e) {
+      debugPrint('Cloud library sync error: $e');
+      if (!silent) {
+        _cloudSyncError = 'Gagal sinkronisasi Cloud: $e';
+      }
+      return 0;
+    } finally {
+      _isCloudSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  /// Downloads a stream-only cloud song to device storage for permanent offline playback.
+  Future<Song?> downloadCloudSong(
+    Song song, {
+    Directory? targetDirOverride,
+    dynamic httpClient,
+  }) async {
+    if (!song.isCloudTrack || isDownloading(song.id)) return null;
+
+    _downloadProgress[song.id] = 0.0;
+    notifyListeners();
+
+    try {
+      final downloaded = await _cloudSyncService.downloadCloudTrack(
+        song,
+        targetDirOverride: targetDirOverride,
+        client: httpClient,
+        onProgress: (fraction) {
+          _downloadProgress[song.id] = fraction;
+          notifyListeners();
+        },
+      );
+
+      final idx = _songs.indexWhere((s) => s.id == song.id);
+      if (idx >= 0) {
+        _songs[idx] = downloaded;
+      }
+      if (_storageService.isInitialized) {
+        await _storageService.saveSong(downloaded);
+      }
+      return downloaded;
+    } catch (e) {
+      debugPrint('Error downloading cloud song ${song.title}: $e');
+      _cloudSyncError = 'Gagal mengunduh "${song.title}": $e';
+      return null;
+    } finally {
+      _downloadProgress.remove(song.id);
+      notifyListeners();
+    }
+  }
+
+  /// Removes a downloaded offline copy while keeping the track streamable from Cloud.
+  Future<void> removeOfflineCopy(Song song) async {
+    if (!song.isCloudTrack || !song.isDownloadedLocally) return;
+
+    try {
+      final file = File(song.filePath);
+      if (file.existsSync()) {
+        await file.delete();
+      }
+    } catch (e) {
+      debugPrint('Failed deleting local copy ${song.filePath}: $e');
+    }
+
+    final reverted = song.copyWith(filePath: '');
+    final idx = _songs.indexWhere((s) => s.id == song.id);
+    if (idx >= 0) {
+      _songs[idx] = reverted;
+    }
+    if (_storageService.isInitialized) {
+      await _storageService.saveSong(reverted);
+    }
+    notifyListeners();
+  }
+
+  /// Uploads a local song (audio + artwork + cached lyrics) to Cloudflare R2 + D1.
+  Future<Song?> uploadSongToCloud(
+    Song song, {
+    required String uploadKey,
+    String uploadedBy = 'rey',
+    dynamic httpClient,
+  }) async {
+    if (_uploadingSongIds.contains(song.id)) return null;
+    _uploadingSongIds.add(song.id);
+    notifyListeners();
+
+    try {
+      final uploaded = await _cloudSyncService.uploadLocalTrack(
+        song,
+        uploadKey: uploadKey,
+        uploadedBy: uploadedBy,
+        client: httpClient,
+      );
+
+      final idx = _songs.indexWhere((s) => s.id == song.id);
+      if (idx >= 0) {
+        _songs[idx] = uploaded;
+      }
+      if (_storageService.isInitialized) {
+        await _storageService.saveSong(uploaded);
+      }
+      return uploaded;
+    } catch (e) {
+      debugPrint('Error uploading song ${song.title} to cloud: $e');
+      _cloudSyncError = 'Gagal upload "${song.title}" ke R2: $e';
+      return null;
+    } finally {
+      _uploadingSongIds.remove(song.id);
       notifyListeners();
     }
   }

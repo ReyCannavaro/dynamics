@@ -46,6 +46,7 @@ class MiniPlayer extends StatelessWidget {
                     // Cover Art
                     AlbumArtImage(
                       bytes: song.coverArtBytes,
+                      imageUrl: song.remoteCoverUrl,
                       size: 42,
                       borderRadius: DynamicsTheme.radiusSmall,
                     ),

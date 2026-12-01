@@ -291,6 +291,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             return Center(
                               child: AlbumArtImage(
                                 bytes: item.coverArtBytes,
+                                imageUrl: item.remoteCoverUrl,
                                 size: artSize,
                                 borderRadius: DynamicsTheme.radiusCard,
                                 boxShadow: DynamicsTheme.heavyShadow,
@@ -301,6 +302,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       : Center(
                           child: AlbumArtImage(
                             bytes: song.coverArtBytes,
+                            imageUrl: song.remoteCoverUrl,
                             size: artSize,
                             borderRadius: DynamicsTheme.radiusCard,
                             boxShadow: DynamicsTheme.heavyShadow,

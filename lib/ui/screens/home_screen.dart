@@ -19,6 +19,7 @@ import 'playlist_detail_screen.dart';
 
 enum HomeFilter {
   all,
+  cloud,
   playlists,
   artists,
   albums,
@@ -36,6 +37,40 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   HomeFilter _currentFilter = HomeFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final library = Provider.of<LibraryProvider?>(context, listen: false);
+      library?.syncCloudLibrary(silent: true);
+    });
+  }
+
+  Future<void> _handleCloudSync(BuildContext context, LibraryProvider library) async {
+    if (library.isCloudSyncing) return;
+    final added = await library.syncCloudLibrary(silent: false);
+    if (!context.mounted) return;
+
+    final err = library.cloudSyncError;
+    final msg = err ??
+        (added > 0
+            ? 'Synced $added new songs from Dynamics Cloud!'
+            : 'Cloud library up to date (${library.cloudTracksCount} cloud tracks)');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: DynamicsTheme.darkSurface,
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            msg,
+            style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
+          ),
+        ),
+      );
+  }
 
   void _openFullPlayer(BuildContext context) {
     Navigator.of(context).push(
@@ -256,6 +291,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ? null
                                   : () => _runImport(context, library, library.importFolder),
                             ),
+                            const SizedBox(width: 10),
+                            PillButton(
+                              label: library.isCloudSyncing ? 'Syncing...' : 'Sync Cloud',
+                              icon: Icons.cloud_sync_rounded,
+                              variant: PillButtonVariant.dark,
+                              onTap: library.isCloudSyncing
+                                  ? null
+                                  : () => _handleCloudSync(context, library),
+                            ),
                           ],
                         ],
                       ),
@@ -276,6 +320,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             onTap: () {
                               setState(() => _currentFilter = HomeFilter.all);
                               library.setSortOption(SortOption.dateAdded);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildFilterChip(
+                            label: 'Cloud',
+                            isSelected: _currentFilter == HomeFilter.cloud,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.cloud);
                             },
                           ),
                           const SizedBox(width: 8),
@@ -417,43 +469,54 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Main Content: Playlists, Artists, Albums, or Track List
+            // Main Content: Playlists, Artists, Albums, Cloud, or Track List
             if (_currentFilter == HomeFilter.playlists)
               _buildPlaylistsSection(context, playlistProvider, library.songs)
             else if (_currentFilter == HomeFilter.artists)
               _buildArtistsSection(context, library)
             else if (_currentFilter == HomeFilter.albums)
               _buildAlbumsSection(context, library)
-            else if (library.songs.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _buildEmptyState(context, library),
-              )
-            else
-              SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final song = library.songs[index];
-                    final isCurrent = player.currentSong?.id == song.id;
+            else ...[
+              Builder(
+                builder: (context) {
+                  final visibleSongs = _currentFilter == HomeFilter.cloud
+                      ? library.songs.where((s) => s.isCloudTrack).toList()
+                      : library.songs;
 
-                    return SongTile(
-                      song: song,
-                      isCurrent: isCurrent,
-                      isPlaying: player.isPlaying,
-                      onTap: () {
-                        if (isCurrent) {
-                          _openFullPlayer(context);
-                        } else {
-                          player.playSong(song, contextQueue: library.songs, contextTitle: 'Library');
-                        }
-                      },
-                      onToggleFavorite: () => library.toggleFavorite(song.id),
-                      onDelete: () => library.deleteSong(song.id),
+                  if (visibleSongs.isEmpty) {
+                    return SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _buildEmptyState(context, library),
                     );
-                  },
-                  childCount: library.songs.length,
-                ),
+                  }
+
+                  return SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final song = visibleSongs[index];
+                        final isCurrent = player.currentSong?.id == song.id;
+
+                        return SongTile(
+                          song: song,
+                          isCurrent: isCurrent,
+                          isPlaying: player.isPlaying,
+                          onTap: () {
+                            if (isCurrent) {
+                              _openFullPlayer(context);
+                            } else {
+                              player.playSong(song, contextQueue: visibleSongs, contextTitle: 'Library');
+                            }
+                          },
+                          onToggleFavorite: () => library.toggleFavorite(song.id),
+                          onDelete: () => library.deleteSong(song.id),
+                        );
+                      },
+                      childCount: visibleSongs.length,
+                    ),
+                  );
+                },
               ),
+            ],
 
             // Bottom padding for mini-player
             const SliverToBoxAdapter(
