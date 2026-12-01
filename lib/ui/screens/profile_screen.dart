@@ -439,6 +439,91 @@ class ProfileScreen extends StatelessWidget {
                   );
                 },
               ),
+              const SizedBox(height: 12),
+
+              // Cloud Library (Cloudflare R2 + D1) Quick Card
+              Builder(
+                builder: (ctx) {
+                  final library = ctx.watch<LibraryProvider?>();
+                  if (library == null) return const SizedBox.shrink();
+
+                  return InkWell(
+                    borderRadius: DynamicsTheme.radiusCard,
+                    onTap: () async {
+                      await library.syncCloudLibrary(silent: false);
+                      if (!ctx.mounted) return;
+                      ScaffoldMessenger.of(ctx)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            backgroundColor: DynamicsTheme.darkSurface,
+                            behavior: SnackBarBehavior.floating,
+                            content: Text(
+                              library.cloudSyncError ??
+                                  'Synced Cloud library (${library.cloudTracksCount} cloud • ${library.offlineTracksCount} offline)',
+                              style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
+                            ),
+                          ),
+                        );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: DynamicsTheme.darkSurface,
+                        borderRadius: DynamicsTheme.radiusCard,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            library.isCloudSyncing
+                                ? Icons.cloud_sync_rounded
+                                : Icons.cloud_done_rounded,
+                            color: library.cloudTracksCount > 0
+                                ? DynamicsTheme.spotifyGreen
+                                : DynamicsTheme.textMuted,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Dynamics Cloud Library',
+                                  style: TextStyle(
+                                    color: DynamicsTheme.textBase,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${library.cloudTracksCount} cloud tracks • ${library.offlineTracksCount} saved offline',
+                                  style: const TextStyle(
+                                    color: DynamicsTheme.textMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (library.isCloudSyncing)
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
+                              ),
+                            )
+                          else
+                            const Icon(Icons.refresh_rounded, color: DynamicsTheme.textMuted, size: 20),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               const SizedBox(height: 24),
 
               // Top 5 Most Played Tracks

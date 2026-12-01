@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:dynamics/core/theme.dart';
 import 'package:dynamics/services/storage_service.dart';
-import 'package:dynamics/services/metadata_service.dart';
 import 'package:dynamics/providers/library_provider.dart';
 import 'package:dynamics/providers/player_provider.dart';
 import 'package:dynamics/providers/profile_provider.dart';
@@ -66,7 +65,6 @@ void main() {
     testWidgets('Renders animated logo and transitions to MainScaffold', (tester) async {
       final libraryProvider = LibraryProvider(
         storageService: storage,
-        metadataService: MetadataService.instance,
       );
       final playerProvider = PlayerProvider(storageService: storage);
       final profileProvider = ProfileProvider(storageService: storage);

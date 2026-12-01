@@ -136,6 +136,7 @@ class QueueScreen extends StatelessWidget {
                                 height: 48,
                                 child: AlbumArtImage(
                                   bytes: currentSong.coverArtBytes,
+                                  imageUrl: currentSong.remoteCoverUrl,
                                   size: 48,
                                 ),
                               ),
@@ -292,6 +293,7 @@ class QueueScreen extends StatelessWidget {
                               height: 40,
                               child: AlbumArtImage(
                                 bytes: song.coverArtBytes,
+                                imageUrl: song.remoteCoverUrl,
                                 size: 40,
                               ),
                             ),
@@ -435,6 +437,7 @@ class QueueScreen extends StatelessWidget {
                               height: 40,
                               child: AlbumArtImage(
                                 bytes: song.coverArtBytes,
+                                imageUrl: song.remoteCoverUrl,
                                 size: 40,
                               ),
                             ),

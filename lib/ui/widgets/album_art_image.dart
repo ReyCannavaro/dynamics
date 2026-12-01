@@ -2,9 +2,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 
-/// Reusable Spotify-styled album art container supporting raw bytes with a dark placeholder fallback
+/// Reusable Spotify-styled album art container supporting raw bytes, network cover URLs, and a dark placeholder fallback
 class AlbumArtImage extends StatelessWidget {
   final Uint8List? bytes;
+  final String? imageUrl;
   final double size;
   final BorderRadius? borderRadius;
   final List<BoxShadow>? boxShadow;
@@ -13,6 +14,7 @@ class AlbumArtImage extends StatelessWidget {
   const AlbumArtImage({
     super.key,
     required this.bytes,
+    this.imageUrl,
     this.size = 48.0,
     this.borderRadius,
     this.boxShadow,
@@ -28,6 +30,14 @@ class AlbumArtImage extends StatelessWidget {
     if (bytes != null && bytes!.isNotEmpty) {
       imageContent = Image.memory(
         bytes!,
+        width: size,
+        height: size,
+        fit: fit,
+        errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
+      );
+    } else if (imageUrl != null && imageUrl!.isNotEmpty) {
+      imageContent = Image.network(
+        imageUrl!,
         width: size,
         height: size,
         fit: fit,

@@ -1,11 +1,30 @@
+import 'dart:async';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 
-import '../core/constants.dart';
 import '../models/song.dart';
-import '../services/metadata_service.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/storage_service.dart';
+
+/// Live progress snapshot for batch downloading cloud tracks to app storage.
+class BatchDownloadProgress {
+  final bool isActive;
+  final int completedCount;
+  final int totalCount;
+  final String currentTitle;
+
+  const BatchDownloadProgress({
+    this.isActive = false,
+    this.completedCount = 0,
+    this.totalCount = 0,
+    this.currentTitle = '',
+  });
+
+  const BatchDownloadProgress.idle() : this();
+
+  double get fraction =>
+      totalCount > 0 ? (completedCount / totalCount).clamp(0.0, 1.0) : 0.0;
+}
 
 enum SortOption {
   dateAdded,
@@ -15,27 +34,30 @@ enum SortOption {
   favorites,
 }
 
-/// Aggregated artist/band summary built dynamically from imported songs.
+/// Aggregated artist/band summary built dynamically from library songs.
 class ArtistSummary {
   final String name;
   final List<Song> songs;
   final Uint8List? coverArtBytes;
+  final String? coverArtUrl;
   final int totalDurationMs;
 
   const ArtistSummary({
     required this.name,
     required this.songs,
     required this.coverArtBytes,
+    this.coverArtUrl,
     required this.totalDurationMs,
   });
 }
 
-/// Aggregated album summary built dynamically from imported songs.
+/// Aggregated album summary built dynamically from library songs.
 class AlbumSummary {
   final String name;
   final String artist;
   final List<Song> songs;
   final Uint8List? coverArtBytes;
+  final String? coverArtUrl;
   final int totalDurationMs;
 
   const AlbumSummary({
@@ -43,38 +65,56 @@ class AlbumSummary {
     required this.artist,
     required this.songs,
     required this.coverArtBytes,
+    this.coverArtUrl,
     required this.totalDurationMs,
   });
 }
 
-/// State management provider for song library, file importing, searching, and sorting
+/// State management provider for global Cloud library sync and local offline downloads.
 class LibraryProvider extends ChangeNotifier {
   final StorageService _storageService;
-  final MetadataService _metadataService;
+  final CloudSyncService _cloudSyncService;
 
   List<Song> _songs = [];
   bool _isLoading = false;
+  bool _isCloudSyncing = false;
+  String? _cloudSyncError;
+  final Map<String, double> _downloadProgress = {};
+  BatchDownloadProgress _batchDownload = const BatchDownloadProgress.idle();
+  bool _cancelBatchRequested = false;
   String _searchQuery = '';
   SortOption _sortOption = SortOption.dateAdded;
 
   LibraryProvider({
     StorageService? storageService,
-    MetadataService? metadataService,
+    CloudSyncService? cloudSyncService,
   })  : _storageService = storageService ?? StorageService.instance,
-        _metadataService = metadataService ?? MetadataService.instance {
+        _cloudSyncService = cloudSyncService ?? CloudSyncService.instance {
     loadSongs();
   }
 
   bool get isLoading => _isLoading;
+  bool get isCloudSyncing => _isCloudSyncing;
+  String? get cloudSyncError => _cloudSyncError;
+  double? downloadProgressFor(String songId) => _downloadProgress[songId];
+  bool isDownloading(String songId) => _downloadProgress.containsKey(songId);
+  BatchDownloadProgress get batchDownloadProgress => _batchDownload;
+  bool get isBatchDownloading => _batchDownload.isActive;
   String get searchQuery => _searchQuery;
   SortOption get sortOption => _sortOption;
   int get totalSongsCount => _songs.length;
+  int get cloudTracksCount => _songs.where((s) => s.isCloudTrack).length;
+  int get offlineTracksCount => _songs.where((s) => s.isDownloadedLocally).length;
+  int get streamOnlyCount => _songs.where((s) => s.isStreamOnly).length;
 
-  /// Returns sorted and search-filtered songs for the UI
+  /// Returns all songs saved offline in the app directory.
+  List<Song> get downloadedSongs =>
+      songs.where((s) => s.isDownloadedLocally).toList();
+
+  /// Returns sorted and search-filtered songs for the UI.
   List<Song> get songs {
     List<Song> result = List.from(_songs);
 
-    // Apply search filter
     if (_searchQuery.trim().isNotEmpty) {
       final q = _searchQuery.toLowerCase().trim();
       result = result.where((s) {
@@ -84,7 +124,6 @@ class LibraryProvider extends ChangeNotifier {
       }).toList();
     }
 
-    // Apply sorting
     switch (_sortOption) {
       case SortOption.title:
         result.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
@@ -100,14 +139,13 @@ class LibraryProvider extends ChangeNotifier {
           ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
         break;
       case SortOption.dateAdded:
-        // Default order
         break;
     }
 
     return result;
   }
 
-  /// Load all stored songs from Hive
+  /// Load all cached/downloaded songs from Hive.
   Future<void> loadSongs() async {
     if (!_storageService.isInitialized) return;
 
@@ -124,86 +162,205 @@ class LibraryProvider extends ChangeNotifier {
     }
   }
 
-  /// Import one or multiple audio files via file picker
-  Future<int> importFiles() async {
+  /// Fetches catalog from Cloudflare D1 + R2 and merges seamlessly into the library.
+  /// Preserves local downloaded paths, favorites, play counts, and timestamps.
+  Future<int> syncCloudLibrary({
+    bool silent = false,
+    dynamic httpClient,
+  }) async {
+    if (_isCloudSyncing) return 0;
+
+    _isCloudSyncing = true;
+    _cloudSyncError = null;
+    if (!silent) notifyListeners();
+
     try {
-      final pickedFiles = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: DynamicsConstants.supportedAudioExtensions,
+      final remoteTracks = await _cloudSyncService.fetchCloudTracks(
+        client: httpClient,
       );
 
-      if (pickedFiles.isEmpty) return 0;
+      final existingByCloudId = <String, int>{};
+      final existingByIdentity = <String, int>{};
+      for (int i = 0; i < _songs.length; i++) {
+        final s = _songs[i];
+        if (s.cloudId != null && s.cloudId!.isNotEmpty) {
+          existingByCloudId[s.cloudId!] = i;
+        }
+        final identity =
+            '${s.title.trim().toLowerCase()}::${s.artist.trim().toLowerCase()}';
+        existingByIdentity[identity] = i;
+      }
 
-      final paths = pickedFiles.map((f) => f.path).whereType<String>().toList();
-      return await _processAndSavePaths(paths);
+      final remoteCloudIds = <String>{};
+      final toPersist = <Song>[];
+      int addedCount = 0;
+
+      for (final remote in remoteTracks) {
+        final rCloudId = remote.cloudId;
+        if (rCloudId != null) remoteCloudIds.add(rCloudId);
+
+        final identity =
+            '${remote.title.trim().toLowerCase()}::${remote.artist.trim().toLowerCase()}';
+        final existingIdx = (rCloudId != null ? existingByCloudId[rCloudId] : null) ??
+            existingByIdentity[identity];
+
+        if (existingIdx != null) {
+          final existing = _songs[existingIdx];
+          final merged = existing.copyWith(
+            cloudId: rCloudId ?? existing.cloudId,
+            remoteUrl: remote.remoteUrl,
+            remoteCoverUrl: remote.remoteCoverUrl,
+            durationMs: existing.durationMs > 0 ? existing.durationMs : remote.durationMs,
+          );
+          _songs[existingIdx] = merged;
+          toPersist.add(merged);
+        } else {
+          _songs.add(remote);
+          toPersist.add(remote);
+          addedCount++;
+        }
+      }
+
+      // Clean up stream-only tracks removed from Cloud (preserve downloaded offline tracks)
+      final staleIds = <String>[];
+      _songs.removeWhere((s) {
+        if (s.isStreamOnly && s.cloudId != null && !remoteCloudIds.contains(s.cloudId)) {
+          staleIds.add(s.id);
+          return true;
+        }
+        return false;
+      });
+
+      if (_storageService.isInitialized) {
+        if (toPersist.isNotEmpty) {
+          await _storageService.saveSongs(toPersist);
+        }
+        for (final staleId in staleIds) {
+          await _storageService.deleteSong(staleId);
+        }
+      }
+
+      return addedCount;
     } catch (e) {
-      debugPrint('Error picking files: $e');
+      debugPrint('Cloud library sync error: $e');
+      if (!silent) {
+        _cloudSyncError = 'Gagal sinkronisasi Cloud: $e';
+      }
       return 0;
+    } finally {
+      _isCloudSyncing = false;
+      notifyListeners();
     }
   }
 
-  /// Pick and scan an entire folder recursively for audio files
-  Future<int> importFolder() async {
+  /// Downloads a single stream-only cloud song into the app's offline directory.
+  Future<Song?> downloadCloudSong(
+    Song song, {
+    Directory? targetDirOverride,
+    dynamic httpClient,
+  }) async {
+    if (!song.isCloudTrack || isDownloading(song.id)) return null;
+
+    _downloadProgress[song.id] = 0.0;
+    notifyListeners();
+
     try {
-      final uri = await FilePicker.pickDirectory();
-      if (uri == null) return 0;
+      final downloaded = await _cloudSyncService.downloadCloudTrack(
+        song,
+        targetDirOverride: targetDirOverride,
+        client: httpClient,
+        onProgress: (fraction) {
+          _downloadProgress[song.id] = fraction;
+          notifyListeners();
+        },
+      );
 
-      final directoryPath = uri.hasScheme && uri.scheme == 'file'
-          ? uri.toFilePath()
-          : uri.path;
-
-      final dir = Directory(directoryPath);
-      if (!dir.existsSync()) return 0;
-
-      final paths = <String>[];
-      final allowed = DynamicsConstants.supportedAudioExtensions.map((e) => '.$e').toSet();
-
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          final ext = entity.path.toLowerCase();
-          if (allowed.any((a) => ext.endsWith(a))) {
-            paths.add(entity.path);
-          }
-        }
+      final idx = _songs.indexWhere((s) => s.id == song.id);
+      if (idx >= 0) {
+        _songs[idx] = downloaded;
       }
-
-      return await _processAndSavePaths(paths);
+      if (_storageService.isInitialized) {
+        await _storageService.saveSong(downloaded);
+      }
+      return downloaded;
     } catch (e) {
-      debugPrint('Error importing folder: $e');
-      return 0;
+      debugPrint('Error downloading cloud song ${song.title}: $e');
+      _cloudSyncError = 'Gagal mengunduh "${song.title}": $e';
+      return null;
+    } finally {
+      _downloadProgress.remove(song.id);
+      notifyListeners();
     }
   }
 
-  /// Helper to extract metadata and persist newly found audio paths
-  Future<int> _processAndSavePaths(List<String> paths) async {
-    if (paths.isEmpty) return 0;
+  /// Downloads all currently stream-only songs into the app's offline storage.
+  Future<int> downloadAllCloudSongs({
+    Directory? targetDirOverride,
+    dynamic httpClient,
+  }) async {
+    if (_batchDownload.isActive) return 0;
 
-    _isLoading = true;
-    notifyListeners();
+    final pending = _songs.where((s) => s.isStreamOnly).toList();
+    if (pending.isEmpty) return 0;
 
-    final existingIds = _songs.map((s) => s.id).toSet();
-    final newSongs = <Song>[];
+    _cancelBatchRequested = false;
+    int successCount = 0;
 
-    for (final path in paths) {
-      try {
-        final song = await _metadataService.extractMetadata(path);
-        if (!existingIds.contains(song.id)) {
-          newSongs.add(song);
-          existingIds.add(song.id);
-        }
-      } catch (e) {
-        debugPrint('Could not extract metadata for $path: $e');
+    for (int i = 0; i < pending.length; i++) {
+      if (_cancelBatchRequested) break;
+      final song = pending[i];
+      _batchDownload = BatchDownloadProgress(
+        isActive: true,
+        completedCount: i,
+        totalCount: pending.length,
+        currentTitle: '${song.artist} - ${song.title}',
+      );
+      notifyListeners();
+
+      final result = await downloadCloudSong(
+        song,
+        targetDirOverride: targetDirOverride,
+        httpClient: httpClient,
+      );
+      if (result != null) {
+        successCount++;
       }
     }
 
-    if (newSongs.isNotEmpty) {
-      await _storageService.saveSongs(newSongs);
-      _songs.addAll(newSongs);
+    _batchDownload = const BatchDownloadProgress.idle();
+    _cancelBatchRequested = false;
+    notifyListeners();
+    return successCount;
+  }
+
+  void cancelBatchDownload() {
+    if (_batchDownload.isActive) {
+      _cancelBatchRequested = true;
+    }
+  }
+
+  /// Removes a downloaded offline copy while keeping the track streamable from Cloud.
+  Future<void> removeOfflineCopy(Song song) async {
+    if (!song.isCloudTrack || !song.isDownloadedLocally) return;
+
+    try {
+      final file = File(song.filePath);
+      if (file.existsSync()) {
+        await file.delete();
+      }
+    } catch (e) {
+      debugPrint('Failed deleting local copy ${song.filePath}: $e');
     }
 
-    _isLoading = false;
+    final reverted = song.copyWith(filePath: '');
+    final idx = _songs.indexWhere((s) => s.id == song.id);
+    if (idx >= 0) {
+      _songs[idx] = reverted;
+    }
+    if (_storageService.isInitialized) {
+      await _storageService.saveSong(reverted);
+    }
     notifyListeners();
-    return newSongs.length;
   }
 
   /// Delete a song from storage and library
@@ -275,13 +432,20 @@ class LibraryProvider extends ChangeNotifier {
     }
 
     final list = grouped.entries.map((entry) {
-      final songsList = entry.value..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final songsList = entry.value
+        ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
       final totalMs = songsList.fold<int>(0, (sum, s) => sum + s.durationMs);
-      final art = songsList.map((s) => s.coverArtBytes).firstWhere((b) => b != null && b.isNotEmpty, orElse: () => null);
+      final art = songsList
+          .map((s) => s.coverArtBytes)
+          .firstWhere((b) => b != null && b.isNotEmpty, orElse: () => null);
+      final artUrl = songsList
+          .map((s) => s.remoteCoverUrl)
+          .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
       return ArtistSummary(
         name: canonicalNames[entry.key] ?? entry.key,
         songs: List.unmodifiable(songsList),
         coverArtBytes: art,
+        coverArtUrl: artUrl,
         totalDurationMs: totalMs,
       );
     }).toList();
@@ -299,24 +463,33 @@ class LibraryProvider extends ChangeNotifier {
     final Map<String, List<Song>> grouped = {};
 
     for (final song in _songs) {
-      final albumName = song.album.trim().isNotEmpty ? song.album.trim() : 'Unknown Album';
+      final albumName =
+          song.album.trim().isNotEmpty ? song.album.trim() : 'Unknown Album';
       final key = albumName.toLowerCase();
       canonicalNames.putIfAbsent(key, () => albumName);
       grouped.putIfAbsent(key, () => []).add(song);
     }
 
     final list = grouped.entries.map((entry) {
-      final songsList = entry.value..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final songsList = entry.value
+        ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
       final totalMs = songsList.fold<int>(0, (sum, s) => sum + s.durationMs);
-      final art = songsList.map((s) => s.coverArtBytes).firstWhere((b) => b != null && b.isNotEmpty, orElse: () => null);
+      final art = songsList
+          .map((s) => s.coverArtBytes)
+          .firstWhere((b) => b != null && b.isNotEmpty, orElse: () => null);
+      final artUrl = songsList
+          .map((s) => s.remoteCoverUrl)
+          .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
       final distinctArtists = songsList.map((s) => s.artist.trim()).toSet();
-      final artistLabel = distinctArtists.length == 1 ? distinctArtists.first : 'Various Artists';
+      final artistLabel =
+          distinctArtists.length == 1 ? distinctArtists.first : 'Various Artists';
 
       return AlbumSummary(
         name: canonicalNames[entry.key] ?? entry.key,
         artist: artistLabel,
         songs: List.unmodifiable(songsList),
         coverArtBytes: art,
+        coverArtUrl: artUrl,
         totalDurationMs: totalMs,
       );
     }).toList();

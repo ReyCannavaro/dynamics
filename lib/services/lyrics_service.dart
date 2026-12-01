@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -8,6 +9,7 @@ import '../models/song.dart';
 import 'storage_service.dart';
 
 /// Service responsible for fetching, parsing, and caching synchronized lyrics via LRCLIB
+/// and optional sidecar `.lrc` files.
 class LyricsService {
   static LyricsService? _instance;
   static LyricsService get instance {
@@ -19,54 +21,388 @@ class LyricsService {
 
   final StorageService _storage = StorageService.instance;
 
+  static const Map<String, String> _requestHeaders = {
+    'User-Agent': 'Dynamics/1.0.0 (Offline Music Player)',
+    'Accept': 'application/json',
+  };
+  static const Duration _requestTimeout = Duration(seconds: 8);
+
   /// Fetches synchronized lyrics for a [song].
-  /// Checks local Hive cache first. If not cached, queries LRCLIB API and caches the result.
-  Future<String?> getLyrics(Song song) async {
+  ///
+  /// Resolution pipeline:
+  /// 1. Local Hive cache (unless [forceRefresh] is true)
+  /// 2. Adjacent `.lrc` sidecar file next to the audio file
+  /// 3. LRCLIB `/api/get` exact query (track, artist, album, duration)
+  /// 4. LRCLIB `/api/get` relaxed query without `album_name` (fixes Spotify vs LRCLIB album mismatches)
+  /// 5. LRCLIB `/api/search` ranked fuzzy lookup (fixes ±duration offsets, featured tags, multi-artists)
+  Future<String?> getLyrics(
+    Song song, {
+    int? fallbackDurationMs,
+    http.Client? client,
+    bool forceRefresh = false,
+  }) async {
     // 1. Check local Hive cache
-    if (_storage.isInitialized && _storage.hasLyrics(song.id)) {
+    if (!forceRefresh && _storage.isInitialized && _storage.hasLyrics(song.id)) {
       final cached = _storage.getCachedLyrics(song.id);
       if (cached != null && cached.isNotEmpty) {
         return cached;
       }
     }
 
-    // 2. Fetch from LRCLIB API
+    // 2. Check adjacent .lrc sidecar file on disk
+    final sidecarLyrics = await _readSidecarLrc(song.filePath);
+    if (sidecarLyrics != null && sidecarLyrics.isNotEmpty) {
+      await _cacheLyrics(song.id, sidecarLyrics);
+      return sidecarLyrics;
+    }
+
+    final effectiveDurationMs =
+        song.durationMs > 0 ? song.durationMs : (fallbackDurationMs ?? 0);
+    final durationSec = (effectiveDurationMs / 1000).round();
+
+    final rawArtist = song.artist != 'Unknown Artist' ? song.artist.trim() : '';
+    final rawAlbum =
+        (song.album != 'Unknown Album' && song.album.isNotEmpty)
+            ? song.album.trim()
+            : null;
+    final cleanTitle = cleanSearchTitle(song.title);
+    final primaryArtist = extractPrimaryArtist(rawArtist);
+
+    final ownsClient = client == null;
+    final httpClient = client ?? http.Client();
+
     try {
-      final durationSec = (song.durationMs / 1000).round();
-      final queryParams = {
-        'track_name': song.title,
-        'artist_name': song.artist != 'Unknown Artist' ? song.artist : '',
-        if (song.album != 'Unknown Album' && song.album.isNotEmpty)
-          'album_name': song.album,
-        if (durationSec > 0)
-          'duration': durationSec.toString(),
-      };
+      // 3. Tier 1: Exact /api/get
+      String? resultLyrics = await _queryLrclibGet(
+        httpClient,
+        trackName: song.title.trim(),
+        artistName: rawArtist,
+        albumName: rawAlbum,
+        durationSec: durationSec,
+      );
 
-      final uri = Uri.parse(DynamicsConstants.lrclibApiBase).replace(queryParameters: queryParams);
-      final response = await http.get(uri).timeout(const Duration(seconds: 5));
+      // 4. Tier 2: Relaxed /api/get without album_name and with normalized title/primary artist
+      if (resultLyrics == null) {
+        final hasAlternateParams = rawAlbum != null ||
+            cleanTitle.toLowerCase() != song.title.trim().toLowerCase() ||
+            primaryArtist.toLowerCase() != rawArtist.toLowerCase();
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final syncedLyrics = data['syncedLyrics'] as String?;
-        final plainLyrics = data['plainLyrics'] as String?;
-
-        final resultLyrics = (syncedLyrics != null && syncedLyrics.isNotEmpty)
-            ? syncedLyrics
-            : plainLyrics;
-
-        if (resultLyrics != null && resultLyrics.isNotEmpty) {
-          // Cache permanently to Hive
-          if (_storage.isInitialized) {
-            await _storage.saveLyrics(song.id, resultLyrics);
-          }
-          return resultLyrics;
+        if (hasAlternateParams) {
+          resultLyrics = await _queryLrclibGet(
+            httpClient,
+            trackName: cleanTitle,
+            artistName: primaryArtist,
+            albumName: null,
+            durationSec: durationSec,
+          );
         }
+      }
+
+      // 5. Tier 3: Structured /api/search + general keyword fallback with ranked matching
+      if (resultLyrics == null) {
+        final searchCandidates = await _queryLrclibSearch(
+          httpClient,
+          cleanTitle: cleanTitle,
+          primaryArtist: primaryArtist,
+        );
+
+        resultLyrics = selectBestSearchCandidate(
+          searchCandidates,
+          title: cleanTitle,
+          artist: rawArtist,
+          durationMs: effectiveDurationMs,
+        );
+      }
+
+      if (resultLyrics != null && resultLyrics.isNotEmpty) {
+        await _cacheLyrics(song.id, resultLyrics);
+        return resultLyrics;
       }
     } catch (e) {
       debugPrint('LRCLIB API request failed (device offline or track not found): $e');
+    } finally {
+      if (ownsClient) {
+        httpClient.close();
+      }
     }
 
     return null;
+  }
+
+  Future<void> _cacheLyrics(String songId, String lyrics) async {
+    if (_storage.isInitialized) {
+      await _storage.saveLyrics(songId, lyrics);
+    }
+  }
+
+  Future<String?> _readSidecarLrc(String audioFilePath) async {
+    if (audioFilePath.trim().isEmpty) return null;
+    try {
+      final dotIndex = audioFilePath.lastIndexOf('.');
+      final basePath =
+          dotIndex > 0 ? audioFilePath.substring(0, dotIndex) : audioFilePath;
+      final lrcFile = File('$basePath.lrc');
+      if (await lrcFile.exists()) {
+        final content = (await lrcFile.readAsString()).trim();
+        if (content.isNotEmpty) return content;
+      }
+    } catch (e) {
+      debugPrint('Could not read sidecar LRC for $audioFilePath: $e');
+    }
+    return null;
+  }
+
+  Future<String?> _queryLrclibGet(
+    http.Client client, {
+    required String trackName,
+    required String artistName,
+    String? albumName,
+    required int durationSec,
+  }) async {
+    if (trackName.isEmpty) return null;
+
+    final queryParams = <String, String>{
+      'track_name': trackName,
+      if (artistName.isNotEmpty) 'artist_name': artistName,
+      if (albumName != null && albumName.isNotEmpty) 'album_name': albumName,
+      if (durationSec > 0) 'duration': durationSec.toString(),
+    };
+
+    final uri = Uri.parse(DynamicsConstants.lrclibApiBase)
+        .replace(queryParameters: queryParams);
+    final response =
+        await client.get(uri, headers: _requestHeaders).timeout(_requestTimeout);
+
+    if (response.statusCode != 200) return null;
+
+    final data = jsonDecode(response.body);
+    if (data is! Map<String, dynamic>) return null;
+    return _extractLyricsFromRecord(data);
+  }
+
+  Future<List<Map<String, dynamic>>> _queryLrclibSearch(
+    http.Client client, {
+    required String cleanTitle,
+    required String primaryArtist,
+  }) async {
+    if (cleanTitle.isEmpty) return const [];
+
+    // First try structured track_name + artist_name search
+    final structuredParams = <String, String>{
+      'track_name': cleanTitle,
+      if (primaryArtist.isNotEmpty) 'artist_name': primaryArtist,
+    };
+    final structuredResults = await _fetchSearchList(client, structuredParams);
+    if (structuredResults.isNotEmpty) {
+      return structuredResults;
+    }
+
+    // Fallback to broad `q` search with title + artist (catches swapped or partial tags)
+    final combinedQuery =
+        primaryArtist.isNotEmpty ? '$cleanTitle $primaryArtist' : cleanTitle;
+    final broadResults = await _fetchSearchList(client, {'q': combinedQuery});
+    if (broadResults.isNotEmpty) {
+      return broadResults;
+    }
+
+    // Final fallback: title-only search if artist tag was noisy (e.g. "Topic" / "Various Artists")
+    if (primaryArtist.isNotEmpty && cleanTitle.length >= 3) {
+      return _fetchSearchList(client, {'q': cleanTitle});
+    }
+
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchSearchList(
+    http.Client client,
+    Map<String, String> queryParams,
+  ) async {
+    try {
+      final uri = Uri.parse(DynamicsConstants.lrclibSearchApiBase)
+          .replace(queryParameters: queryParams);
+      final response = await client
+          .get(uri, headers: _requestHeaders)
+          .timeout(_requestTimeout);
+
+      if (response.statusCode != 200) return const [];
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List) return const [];
+
+      return decoded.whereType<Map<String, dynamic>>().toList();
+    } catch (e) {
+      debugPrint('LRCLIB search query failed for $queryParams: $e');
+      return const [];
+    }
+  }
+
+  static String? _extractLyricsFromRecord(Map<String, dynamic> record) {
+    final syncedLyrics = (record['syncedLyrics'] as String?)?.trim();
+    if (syncedLyrics != null && syncedLyrics.isNotEmpty) {
+      return syncedLyrics;
+    }
+    final plainLyrics = (record['plainLyrics'] as String?)?.trim();
+    if (plainLyrics != null && plainLyrics.isNotEmpty) {
+      return plainLyrics;
+    }
+    return null;
+  }
+
+  /// Strips common downloader / streaming suffixes such as `(feat. ...)`,
+  /// `[Official Audio]`, `- Remastered 2023`, `- Single Version` so search queries match cleanly.
+  static String cleanSearchTitle(String rawTitle) {
+    var clean = rawTitle.trim();
+    if (clean.isEmpty) return '';
+
+    // Remove bracketed/parenthesized annotations like (feat. X), [Official Video], (Lyrics), (Audio)
+    clean = clean.replaceAll(
+      RegExp(
+        r'\s*[\(\[](?:(?:feat\.?|ft\.?|featuring)\b[^\)\]]*|official\s+[^\)\]]*|lyrics?|audio|music\s+video|mv|visualizer|live[^\)\]]*|remaster(?:ed)?[^\)\]]*|explicit|clean|radio\s+edit|single\s+version|acoustic[^\)\]]*|sped\s+up|slowed[^\)\]]*)[\)\]]',
+        caseSensitive: false,
+      ),
+      '',
+    );
+
+    // Remove trailing hyphenated edition markers like " - Remastered 2023", " - Single", " - Live"
+    clean = clean.replaceAll(
+      RegExp(
+        r'\s+-\s+(?:remaster(?:ed)?(?:\s+\d{4})?|single(?:\s+version)?|radio\s+edit|live(?:\s+.*)?|official\s+.*|explicit|clean)$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+
+    // Strip inline trailing "feat. ..." / "ft. ..."
+    clean = clean.replaceAll(
+      RegExp(r'\s+(?:feat\.?|ft\.?)\s+.*$', caseSensitive: false),
+      '',
+    );
+
+    clean = clean.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return clean.isNotEmpty ? clean : rawTitle.trim();
+  }
+
+  /// Extracts primary artist from collaborative tag strings such as `"Biru Baru, Feby"`,
+  /// `"Artist A; Artist B"`, or `"Artist feat. Guest"`.
+  static String extractPrimaryArtist(String rawArtist) {
+    var trimmed = rawArtist.trim();
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'unknown artist') {
+      return '';
+    }
+
+    // Remove "- Topic" suffix common on YouTube Music auto-generated tags
+    trimmed = trimmed.replaceAll(RegExp(r'\s*-\s*Topic$', caseSensitive: false), '');
+
+    final splitParts = trimmed.split(
+      RegExp(r'\s*(?:,|;|/|\s&\s|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s+x\s+)\s*',
+          caseSensitive: false),
+    );
+    final primary = splitParts.firstWhere(
+      (part) => part.trim().isNotEmpty,
+      orElse: () => trimmed,
+    );
+    return primary.trim();
+  }
+
+  /// Normalizes strings for resilient matching across punctuation and casing differences.
+  static String normalizeForMatch(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r"[^\w\s]"), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// Picks the highest-scoring lyrics candidate from LRCLIB `/api/search` results.
+  static String? selectBestSearchCandidate(
+    List<Map<String, dynamic>> candidates, {
+    required String title,
+    required String artist,
+    required int durationMs,
+  }) {
+    if (candidates.isEmpty) return null;
+
+    final normTargetTitle = normalizeForMatch(cleanSearchTitle(title));
+    final normTargetArtist = normalizeForMatch(artist);
+    final normPrimaryArtist = normalizeForMatch(extractPrimaryArtist(artist));
+    final targetDurationSec = durationMs > 0 ? (durationMs / 1000).round() : 0;
+
+    Map<String, dynamic>? bestRecord;
+    int bestScore = -1000;
+
+    for (final candidate in candidates) {
+      final lyrics = _extractLyricsFromRecord(candidate);
+      if (lyrics == null || lyrics.isEmpty) continue;
+
+      final candTrack =
+          normalizeForMatch((candidate['trackName'] ?? candidate['name'] ?? '').toString());
+      final candArtist =
+          normalizeForMatch((candidate['artistName'] ?? '').toString());
+
+      int score = 0;
+
+      // Strongly prefer synced karaoke lyrics over plain text lyrics
+      final synced = (candidate['syncedLyrics'] as String?)?.trim();
+      if (synced != null && synced.isNotEmpty) {
+        score += 50;
+      } else {
+        score += 15;
+      }
+
+      // Title match quality
+      final titleExact = normTargetTitle.isNotEmpty && candTrack == normTargetTitle;
+      final titlePartial = normTargetTitle.isNotEmpty &&
+          (candTrack.contains(normTargetTitle) || normTargetTitle.contains(candTrack));
+      if (titleExact) {
+        score += 45;
+      } else if (titlePartial) {
+        score += 22;
+      } else {
+        score -= 20;
+      }
+
+      // Artist match quality
+      if (normTargetArtist.isNotEmpty && normPrimaryArtist.isNotEmpty) {
+        final artistExact =
+            candArtist == normTargetArtist || candArtist == normPrimaryArtist;
+        final artistPartial = candArtist.contains(normPrimaryArtist) ||
+            normPrimaryArtist.contains(candArtist) ||
+            normTargetArtist.contains(candArtist);
+        if (artistExact) {
+          score += 45;
+        } else if (artistPartial) {
+          score += 25;
+        } else {
+          score -= 35;
+        }
+      }
+
+      // Duration proximity (tolerate slight YouTube/Spotify encoding offsets cleanly)
+      final rawCandDur = candidate['duration'];
+      final candDurationSec = rawCandDur is num ? rawCandDur.round() : 0;
+      if (targetDurationSec > 0 && candDurationSec > 0) {
+        final diff = (targetDurationSec - candDurationSec).abs();
+        if (diff <= 3) {
+          score += 30;
+        } else if (diff <= 10) {
+          score += 20;
+        } else if (diff <= 25) {
+          score += 8;
+        } else if (diff > 60) {
+          score -= 25;
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestRecord = candidate;
+      }
+    }
+
+    if (bestRecord == null || bestScore < 45) {
+      return null;
+    }
+
+    return _extractLyricsFromRecord(bestRecord);
   }
 
   /// Parses raw LRC string into a sorted list of timestamped [LyricLine]s.

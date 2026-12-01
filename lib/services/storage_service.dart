@@ -333,6 +333,27 @@ class StorageService {
     await _settingsBox.put(DynamicsConstants.keyCrossfadeSeconds, seconds);
   }
 
+  String getCloudUploadKey() {
+    _checkInit();
+    return (_settingsBox.get(DynamicsConstants.keyCloudUploadKey) as String?) ?? '';
+  }
+
+  Future<void> setCloudUploadKey(String key) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyCloudUploadKey, key.trim());
+  }
+
+  String getCloudApiUrl({String defaultValue = DynamicsConstants.cloudApiBaseUrl}) {
+    _checkInit();
+    final val = (_settingsBox.get(DynamicsConstants.keyCloudApiUrl) as String?)?.trim();
+    return (val != null && val.isNotEmpty) ? val : defaultValue;
+  }
+
+  Future<void> setCloudApiUrl(String url) async {
+    _checkInit();
+    await _settingsBox.put(DynamicsConstants.keyCloudApiUrl, url.trim());
+  }
+
   // ==========================================
   // UTILITIES & CLEANUP
   // ==========================================

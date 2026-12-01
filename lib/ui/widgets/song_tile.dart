@@ -51,9 +51,31 @@ class SongTile extends StatelessWidget {
     );
   }
 
+  Future<void> _downloadForOffline(
+    BuildContext context,
+    LibraryProvider library,
+  ) async {
+    final downloaded = await library.downloadCloudSong(song);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          downloaded != null
+              ? 'Downloaded "${song.title}" for offline playback'
+              : (library.cloudSyncError ?? 'Failed to download "${song.title}"'),
+        ),
+        backgroundColor: DynamicsTheme.darkSurface,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final titleColor = isCurrent ? DynamicsTheme.spotifyGreen : DynamicsTheme.textBase;
+    final library = Provider.of<LibraryProvider?>(context);
+    final downloadProgress = library?.downloadProgressFor(song.id);
+    final isDownloading = downloadProgress != null;
 
     final tileContent = Material(
       color: Colors.transparent,
@@ -68,6 +90,7 @@ class SongTile extends StatelessWidget {
               // Album Art Thumbnail
               AlbumArtImage(
                 bytes: song.coverArtBytes,
+                imageUrl: song.remoteCoverUrl,
                 size: 48,
                 borderRadius: DynamicsTheme.radiusSmall,
               ),
@@ -90,15 +113,36 @@ class SongTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      '${song.artist} • ${song.formattedDuration}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: DynamicsTheme.textMuted,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w400,
-                      ),
+                    Row(
+                      children: [
+                        if (song.isStreamOnly) ...[
+                          const Icon(
+                            Icons.cloud_outlined,
+                            size: 13,
+                            color: DynamicsTheme.textMuted,
+                          ),
+                          const SizedBox(width: 4),
+                        ] else if (song.isCloudTrack && song.isDownloadedLocally) ...[
+                          const Icon(
+                            Icons.offline_pin_rounded,
+                            size: 13,
+                            color: DynamicsTheme.spotifyGreen,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
+                          child: Text(
+                            '${song.artist} • ${song.formattedDuration}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: DynamicsTheme.textMuted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -113,6 +157,32 @@ class SongTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
+
+              // Cloud Download / Progress Control
+              if (isDownloading)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      value: downloadProgress > 0 ? downloadProgress : null,
+                      strokeWidth: 2.0,
+                      valueColor: const AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
+                    ),
+                  ),
+                )
+              else if (song.isStreamOnly && library != null)
+                IconButton(
+                  icon: const Icon(
+                    Icons.download_for_offline_outlined,
+                    color: DynamicsTheme.textMuted,
+                    size: 20,
+                  ),
+                  tooltip: 'Download for offline',
+                  splashRadius: 20,
+                  onPressed: () => _downloadForOffline(context, library),
+                ),
 
               // Favorite Heart Button
               IconButton(
@@ -149,6 +219,10 @@ class SongTile extends StatelessWidget {
                     );
                   } else if (value == 'add_to_queue') {
                     _triggerAddToQueue(context);
+                  } else if (value == 'download_offline' && library != null) {
+                    _downloadForOffline(context, library);
+                  } else if (value == 'remove_offline' && library != null) {
+                    library.removeOfflineCopy(song);
                   } else if (value == 'go_to_artist') {
                     final primaryArtist = LibraryProvider.extractArtistNames(song.artist).first;
                     Navigator.of(context).push(
@@ -185,6 +259,28 @@ class SongTile extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (song.isStreamOnly && library != null)
+                    const PopupMenuItem(
+                      value: 'download_offline',
+                      child: Row(
+                        children: [
+                          Icon(Icons.download_for_offline_outlined, color: DynamicsTheme.spotifyGreen, size: 20),
+                          SizedBox(width: 10),
+                          Text('Download for offline', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  if (song.isCloudTrack && song.isDownloadedLocally && library != null)
+                    const PopupMenuItem(
+                      value: 'remove_offline',
+                      child: Row(
+                        children: [
+                          Icon(Icons.cloud_done_outlined, color: DynamicsTheme.textMuted, size: 20),
+                          SizedBox(width: 10),
+                          Text('Remove offline copy', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                        ],
+                      ),
+                    ),
                   const PopupMenuItem(
                     value: 'playlist',
                     child: Row(

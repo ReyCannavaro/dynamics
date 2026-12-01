@@ -12,6 +12,9 @@ class Song {
   final int playCount;
   final int lastPlayedEpochMs;
   final bool isFavorite;
+  final String? remoteUrl;
+  final String? remoteCoverUrl;
+  final String? cloudId;
 
   const Song({
     required this.id,
@@ -24,7 +27,22 @@ class Song {
     this.playCount = 0,
     this.lastPlayedEpochMs = 0,
     this.isFavorite = false,
+    this.remoteUrl,
+    this.remoteCoverUrl,
+    this.cloudId,
   });
+
+  /// Whether this track is linked to Dynamics Cloud (R2 + D1).
+  bool get isCloudTrack =>
+      (remoteUrl != null && remoteUrl!.isNotEmpty) ||
+      (cloudId != null && cloudId!.isNotEmpty);
+
+  /// Whether an offline local audio file path is present on this device.
+  bool get isDownloadedLocally =>
+      filePath.isNotEmpty && !filePath.startsWith('http');
+
+  /// Whether this track currently streams over network only (not yet downloaded locally).
+  bool get isStreamOnly => isCloudTrack && !isDownloadedLocally;
 
   /// Human-readable duration in mm:ss (or hh:mm:ss if > 1 hour)
   String get formattedDuration {
@@ -52,6 +70,9 @@ class Song {
     int? playCount,
     int? lastPlayedEpochMs,
     bool? isFavorite,
+    String? remoteUrl,
+    String? remoteCoverUrl,
+    String? cloudId,
   }) {
     return Song(
       id: id ?? this.id,
@@ -64,6 +85,9 @@ class Song {
       playCount: playCount ?? this.playCount,
       lastPlayedEpochMs: lastPlayedEpochMs ?? this.lastPlayedEpochMs,
       isFavorite: isFavorite ?? this.isFavorite,
+      remoteUrl: remoteUrl ?? this.remoteUrl,
+      remoteCoverUrl: remoteCoverUrl ?? this.remoteCoverUrl,
+      cloudId: cloudId ?? this.cloudId,
     );
   }
 
@@ -79,6 +103,9 @@ class Song {
       'playCount': playCount,
       'lastPlayedEpochMs': lastPlayedEpochMs,
       'isFavorite': isFavorite,
+      if (remoteUrl != null) 'remoteUrl': remoteUrl,
+      if (remoteCoverUrl != null) 'remoteCoverUrl': remoteCoverUrl,
+      if (cloudId != null) 'cloudId': cloudId,
     };
   }
 
@@ -102,6 +129,9 @@ class Song {
       playCount: (map['playCount'] as num?)?.toInt() ?? 0,
       lastPlayedEpochMs: (map['lastPlayedEpochMs'] as num?)?.toInt() ?? 0,
       isFavorite: (map['isFavorite'] as bool?) ?? false,
+      remoteUrl: map['remoteUrl'] as String?,
+      remoteCoverUrl: map['remoteCoverUrl'] as String?,
+      cloudId: map['cloudId'] as String?,
     );
   }
 
