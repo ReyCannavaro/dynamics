@@ -1,11 +1,15 @@
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
 import 'package:dynamics/models/playlist.dart';
 import 'package:dynamics/models/song.dart';
+import 'package:dynamics/providers/library_provider.dart';
 import 'package:dynamics/providers/player_provider.dart';
 import 'package:dynamics/providers/playlist_provider.dart';
 import 'package:dynamics/services/storage_service.dart';
+import 'package:dynamics/ui/screens/playlist_detail_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -186,6 +190,85 @@ void main() {
       expect(player.upcomingQueue, isEmpty);
 
       player.dispose();
+    });
+  });
+
+  group('PlaylistDetailScreen In-Playlist Song Picker Tests', () {
+    late Playlist created;
+
+    setUp(() async {
+      await storage.saveSongs(const [
+        Song(
+          id: 'song_1',
+          title: 'Ini Abadi',
+          artist: 'Perunggu',
+          album: 'Memorandum',
+          durationMs: 240000,
+          filePath: '',
+        ),
+        Song(
+          id: 'song_2',
+          title: 'Timur',
+          artist: 'The Adams',
+          album: 'Agterplaas',
+          durationMs: 215000,
+          filePath: '',
+        ),
+      ]);
+      created = Playlist(id: 'pl_apantat', name: 'apantat');
+      await storage.savePlaylist(created);
+    });
+
+    testWidgets('Empty playlist shows ADD SONGS button and lets user search & add songs directly', (tester) async {
+      final libraryProvider = LibraryProvider(storageService: storage);
+      final playlistProvider = PlaylistProvider(storage: storage);
+      final playerProvider = PlayerProvider(storageService: storage);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: libraryProvider),
+            ChangeNotifierProvider.value(value: playlistProvider),
+            ChangeNotifierProvider.value(value: playerProvider),
+          ],
+          child: MaterialApp(
+            home: PlaylistDetailScreen(playlistId: created.id),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('This playlist is empty'), findsOneWidget);
+      expect(find.text('ADD SONGS'), findsOneWidget);
+
+      await tester.tap(find.text('ADD SONGS'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('Add to "apantat"'), findsOneWidget);
+      expect(find.text('Ini Abadi'), findsOneWidget);
+      expect(find.text('Timur'), findsOneWidget);
+
+      // Search filters to Timur
+      await tester.enterText(find.byType(TextField), 'Adams');
+      await tester.pump();
+      expect(find.text('Ini Abadi'), findsNothing);
+      expect(find.text('Timur'), findsOneWidget);
+
+      // Add Timur directly from sheet
+      await tester.runAsync(() async {
+        await playlistProvider.addSongToPlaylist(created.id, 'song_2');
+      });
+      await tester.pump();
+      expect(playlistProvider.isSongInPlaylist(created.id, 'song_2'), isTrue);
+
+      await tester.tap(find.text('DONE'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('This playlist is empty'), findsNothing);
+      expect(find.text('Timur'), findsOneWidget);
+      expect(find.text('Add songs'), findsOneWidget);
     });
   });
 }
