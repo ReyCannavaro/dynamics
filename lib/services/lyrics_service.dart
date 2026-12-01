@@ -72,8 +72,20 @@ class LyricsService {
     final httpClient = client ?? http.Client();
 
     try {
-      // 3. Tier 1: Exact /api/get
-      String? resultLyrics = await _queryLrclibGet(
+      // 3. For Cloud tracks (or when custom client isn't mocking direct LRCLIB), check
+      // Cloudflare edge lyrics endpoint first: serves D1 cache or proxies LRCLIB reliably
+      // across all Android versions and mobile ISPs.
+      String? resultLyrics;
+      if (song.isCloudTrack && client == null) {
+        resultLyrics = await _queryWorkerLyrics(
+          httpClient,
+          song: song,
+          durationSec: durationSec,
+        );
+      }
+
+      // 4. Tier 1: Direct LRCLIB exact /api/get
+      resultLyrics ??= await _queryLrclibGet(
         httpClient,
         trackName: song.title.trim(),
         artistName: rawArtist,
@@ -81,7 +93,7 @@ class LyricsService {
         durationSec: durationSec,
       );
 
-      // 4. Tier 2: Relaxed /api/get without album_name and with normalized title/primary artist
+      // 5. Tier 2: Direct LRCLIB relaxed /api/get without album_name and normalized title/primary artist
       if (resultLyrics == null) {
         final hasAlternateParams = rawAlbum != null ||
             cleanTitle.toLowerCase() != song.title.trim().toLowerCase() ||
@@ -98,7 +110,7 @@ class LyricsService {
         }
       }
 
-      // 5. Tier 3: Structured /api/search + general keyword fallback with ranked matching
+      // 6. Tier 3: Structured /api/search + general keyword fallback with ranked matching
       if (resultLyrics == null) {
         final searchCandidates = await _queryLrclibSearch(
           httpClient,
@@ -111,6 +123,16 @@ class LyricsService {
           title: cleanTitle,
           artist: rawArtist,
           durationMs: effectiveDurationMs,
+        );
+      }
+
+      // 7. Final fallback: Cloudflare Worker edge proxy even for non-cloud tracks
+      // (rescues devices whose ISP or older Android CA store blocks lrclib.net directly)
+      if (resultLyrics == null && client == null && !song.isCloudTrack) {
+        resultLyrics = await _queryWorkerLyrics(
+          httpClient,
+          song: song,
+          durationSec: durationSec,
         );
       }
 
@@ -152,6 +174,39 @@ class LyricsService {
     return null;
   }
 
+  Future<String?> _queryWorkerLyrics(
+    http.Client client, {
+    required Song song,
+    required int durationSec,
+  }) async {
+    try {
+      final queryParams = <String, String>{
+        if (song.cloudId != null && song.cloudId!.isNotEmpty) 'id': song.cloudId!,
+        if (song.title.trim().isNotEmpty) 'title': song.title.trim(),
+        if (song.artist.trim().isNotEmpty && song.artist != 'Unknown Artist')
+          'artist': song.artist.trim(),
+        if (song.album.trim().isNotEmpty && song.album != 'Unknown Album')
+          'album': song.album.trim(),
+        if (durationSec > 0) 'durationSec': durationSec.toString(),
+      };
+      if (queryParams.isEmpty) return null;
+
+      final uri = Uri.parse('${DynamicsConstants.cloudApiBaseUrl}/api/lyrics')
+          .replace(queryParameters: queryParams);
+      final response =
+          await client.get(uri, headers: _requestHeaders).timeout(_requestTimeout);
+      if (response.statusCode != 200) return null;
+
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic>) return null;
+      final lyrics = (data['lyrics'] as String?)?.trim();
+      return (lyrics != null && lyrics.isNotEmpty) ? lyrics : null;
+    } catch (e) {
+      debugPrint('Cloud worker lyrics fallback skipped: $e');
+      return null;
+    }
+  }
+
   Future<String?> _queryLrclibGet(
     http.Client client, {
     required String trackName,
@@ -168,16 +223,21 @@ class LyricsService {
       if (durationSec > 0) 'duration': durationSec.toString(),
     };
 
-    final uri = Uri.parse(DynamicsConstants.lrclibApiBase)
-        .replace(queryParameters: queryParams);
-    final response =
-        await client.get(uri, headers: _requestHeaders).timeout(_requestTimeout);
+    try {
+      final uri = Uri.parse(DynamicsConstants.lrclibApiBase)
+          .replace(queryParameters: queryParams);
+      final response =
+          await client.get(uri, headers: _requestHeaders).timeout(_requestTimeout);
 
-    if (response.statusCode != 200) return null;
+      if (response.statusCode != 200) return null;
 
-    final data = jsonDecode(response.body);
-    if (data is! Map<String, dynamic>) return null;
-    return _extractLyricsFromRecord(data);
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic>) return null;
+      return _extractLyricsFromRecord(data);
+    } catch (e) {
+      debugPrint('LRCLIB /api/get failed for $trackName: $e');
+      return null;
+    }
   }
 
   Future<List<Map<String, dynamic>>> _queryLrclibSearch(
@@ -461,9 +521,11 @@ class LyricsService {
   }
 
   /// Finds the active lyric line index for a given playback position.
-  /// Returns -1 if no line has started yet.
+  /// Returns -1 if no line has started yet or if lyrics have no timestamps (plain text).
   int getActiveLyricIndex(List<LyricLine> lyrics, Duration currentPosition) {
     if (lyrics.isEmpty) return -1;
+    final hasSyncedTimestamps = lyrics.any((l) => l.timestamp > Duration.zero);
+    if (!hasSyncedTimestamps) return -1;
 
     for (int i = lyrics.length - 1; i >= 0; i--) {
       if (currentPosition >= lyrics[i].timestamp) {

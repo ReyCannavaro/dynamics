@@ -21,12 +21,13 @@ class AudioPlayerService {
     if (isEqualizerSupported) {
       _equalizer = AndroidEqualizer();
       _player = AudioPlayer(
+        useProxyForRequestHeaders: false,
         audioPipeline: AudioPipeline(
           androidAudioEffects: [_equalizer!],
         ),
       );
     } else {
-      _player = AudioPlayer();
+      _player = AudioPlayer(useProxyForRequestHeaders: false);
     }
     _playerIndexSub = _player.currentIndexStream.listen(_handlePlayerIndexChanged);
   }
@@ -410,11 +411,10 @@ class AudioPlayerService {
     );
 
     final uri = _resolveAudioUri(song);
+    // Stream HTTPS directly through Media3/ExoPlayer without starting just_audio's
+    // localhost cleartext HTTP proxy (which Android blocks unless cleartext is allowed).
     return AudioSource.uri(
       uri,
-      headers: uri.scheme.startsWith('http')
-          ? const {'User-Agent': 'Dynamics/1.0.0'}
-          : null,
       tag: mediaItem,
     );
   }
