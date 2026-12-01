@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/color_extractor.dart';
 import '../../core/theme.dart';
 import '../../models/lyric_line.dart';
 import '../../models/song.dart';
@@ -27,11 +28,24 @@ class _LyricsScreenState extends State<LyricsScreen> {
   List<LyricLine> _lyrics = [];
   bool _isLoading = true;
   int _lastActiveIndex = -1;
+  Color _backdropColor = DynamicsTheme.nearBlack;
 
   @override
   void initState() {
     super.initState();
+    _backdropColor = AlbumColorExtractor.getCachedColor(widget.song.id) ?? DynamicsTheme.nearBlack;
+    _resolveBackdropColor();
     _fetchLyrics();
+  }
+
+  Future<void> _resolveBackdropColor() async {
+    final extracted = await AlbumColorExtractor.extractDominantColor(
+      widget.song.id,
+      widget.song.coverArtBytes,
+    );
+    if (mounted && extracted != _backdropColor) {
+      setState(() => _backdropColor = extracted);
+    }
   }
 
   @override
@@ -84,28 +98,44 @@ class _LyricsScreenState extends State<LyricsScreen> {
 
     return Scaffold(
       backgroundColor: DynamicsTheme.nearBlack,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Top Bar
-            _buildTopBar(context),
+      body: AnimatedContainer(
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              _backdropColor,
+              Color.lerp(_backdropColor, DynamicsTheme.nearBlack, 0.55) ?? DynamicsTheme.nearBlack,
+              DynamicsTheme.nearBlack,
+            ],
+            stops: const [0.0, 0.55, 1.0],
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            children: [
+              // Top Bar
+              _buildTopBar(context),
 
-            // Lyrics List or Empty/Loading State
-            Expanded(
-              child: _isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(
-                        valueColor: AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
-                      ),
-                    )
-                  : _lyrics.isEmpty
-                      ? _buildEmptyLyricsState()
-                      : _buildLyricsList(player, activeIndex),
-            ),
+              // Lyrics List or Empty/Loading State
+              Expanded(
+                child: _isLoading
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
+                        ),
+                      )
+                    : _lyrics.isEmpty
+                        ? _buildEmptyLyricsState()
+                        : _buildLyricsList(player, activeIndex),
+              ),
 
-            // Bottom Mini Scrubber & Play/Pause
-            _buildBottomControls(player),
-          ],
+              // Bottom Mini Scrubber & Play/Pause
+              _buildBottomControls(player),
+            ],
+          ),
         ),
       ),
     );
@@ -195,11 +225,11 @@ class _LyricsScreenState extends State<LyricsScreen> {
           fontSize = 22.0;
           fontWeight = FontWeight.w800;
         } else if (isPast) {
-          textColor = DynamicsTheme.textSecondary;
+          textColor = Colors.white.withValues(alpha: 0.72);
           fontSize = 17.0;
           fontWeight = FontWeight.w600;
         } else {
-          textColor = DynamicsTheme.borderGray;
+          textColor = Colors.white.withValues(alpha: 0.42);
           fontSize = 17.0;
           fontWeight = FontWeight.w600;
         }

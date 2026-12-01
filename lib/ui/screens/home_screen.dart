@@ -12,12 +12,15 @@ import '../widgets/album_art_image.dart';
 import '../widgets/dynamics_logo.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/song_tile.dart';
+import 'artist_detail_screen.dart';
 import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
 
 enum HomeFilter {
   all,
   playlists,
+  artists,
+  albums,
   favorites,
   mostPlayed,
 }
@@ -219,6 +222,22 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(width: 8),
                           _buildFilterChip(
+                            label: 'Artists',
+                            isSelected: _currentFilter == HomeFilter.artists,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.artists);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildFilterChip(
+                            label: 'Albums',
+                            isSelected: _currentFilter == HomeFilter.albums,
+                            onTap: () {
+                              setState(() => _currentFilter = HomeFilter.albums);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildFilterChip(
                             label: 'Favorites',
                             isSelected: _currentFilter == HomeFilter.favorites,
                             onTap: () {
@@ -247,6 +266,32 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           Text(
                             '${playlistProvider?.playlists.length ?? 0} ${(playlistProvider?.playlists.length ?? 0) == 1 ? 'playlist' : 'playlists'}',
+                            style: const TextStyle(
+                              color: DynamicsTheme.textMuted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (_currentFilter == HomeFilter.artists)
+                      Row(
+                        children: [
+                          Text(
+                            '${library.artists.length} ${library.artists.length == 1 ? 'artist' : 'artists'}',
+                            style: const TextStyle(
+                              color: DynamicsTheme.textMuted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (_currentFilter == HomeFilter.albums)
+                      Row(
+                        children: [
+                          Text(
+                            '${library.albums.length} ${library.albums.length == 1 ? 'album' : 'albums'}',
                             style: const TextStyle(
                               color: DynamicsTheme.textMuted,
                               fontSize: 13,
@@ -306,9 +351,13 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Main Content: Playlists or Track List
+            // Main Content: Playlists, Artists, Albums, or Track List
             if (_currentFilter == HomeFilter.playlists)
               _buildPlaylistsSection(context, playlistProvider, library.songs)
+            else if (_currentFilter == HomeFilter.artists)
+              _buildArtistsSection(context, library)
+            else if (_currentFilter == HomeFilter.albums)
+              _buildAlbumsSection(context, library)
             else if (library.songs.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -550,6 +599,153 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         },
         childCount: totalItemCount,
+      ),
+    );
+  }
+
+  Widget _buildArtistsSection(BuildContext context, LibraryProvider library) {
+    final artists = library.artists;
+    if (artists.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: _buildEmptyState(context, library),
+      );
+    }
+
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final artist = artists[index];
+          return ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+            leading: Hero(
+              tag: 'artist_${artist.name}',
+              child: AlbumArtImage(
+                bytes: artist.coverArtBytes,
+                size: 52,
+                borderRadius: DynamicsTheme.radiusFullPill,
+              ),
+            ),
+            title: Text(
+              artist.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: DynamicsTheme.textBase,
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
+              ),
+            ),
+            subtitle: Text(
+              'Artist • ${artist.songs.length} ${artist.songs.length == 1 ? 'song' : 'songs'} • ${LibraryProvider.formatTotalRuntime(artist.totalDurationMs)}',
+              style: const TextStyle(
+                color: DynamicsTheme.textMuted,
+                fontSize: 13,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: DynamicsTheme.textMuted,
+            ),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ArtistDetailScreen(title: artist.name),
+                ),
+              );
+            },
+          );
+        },
+        childCount: artists.length,
+      ),
+    );
+  }
+
+  Widget _buildAlbumsSection(BuildContext context, LibraryProvider library) {
+    final albums = library.albums;
+    if (albums.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: _buildEmptyState(context, library),
+      );
+    }
+
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 16,
+          childAspectRatio: 0.78,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final album = albums[index];
+            return GestureDetector(
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ArtistDetailScreen(
+                      title: album.name,
+                      isAlbum: true,
+                    ),
+                  ),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: DynamicsTheme.darkSurface,
+                  borderRadius: DynamicsTheme.radiusCard,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          return Center(
+                            child: Hero(
+                              tag: 'album_${album.name}',
+                              child: AlbumArtImage(
+                                bytes: album.coverArtBytes,
+                                size: constraints.maxWidth,
+                                borderRadius: DynamicsTheme.radiusCard,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      album.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: DynamicsTheme.textBase,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${album.artist} • ${album.songs.length}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: DynamicsTheme.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+          childCount: albums.length,
+        ),
       ),
     );
   }

@@ -222,6 +222,14 @@ class AudioPlayerService {
 
   Future<void> setLoopMode(LoopMode mode) => _player.setLoopMode(mode);
 
+  Future<void> setVolume(double volume) async {
+    try {
+      await _player.setVolume(volume.clamp(0.0, 1.0));
+    } catch (_) {
+      // Safe no-op when native audio channel is unavailable (e.g. unit tests)
+    }
+  }
+
   // ==========================================
   // STREAMS & GETTERS
   // ==========================================

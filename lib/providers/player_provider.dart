@@ -69,6 +69,23 @@ class PlayerProvider extends ChangeNotifier {
   bool _milestoneCounted = false;
   int _lastAccumulatedSecond = 0;
 
+  // Sleep timer state
+  Timer? _sleepTimer;
+  Duration? _sleepRemaining;
+  Duration? get sleepRemaining => _sleepRemaining;
+  bool _stopAfterCurrentTrack = false;
+  bool get stopAfterCurrentTrack => _stopAfterCurrentTrack;
+  String? _sleepEndTrackId;
+  bool _isManualTrackChange = false;
+
+  bool get isSleepTimerActive => _sleepRemaining != null || _stopAfterCurrentTrack;
+
+  String get formattedSleepRemaining {
+    if (_stopAfterCurrentTrack) return 'End of track';
+    if (_sleepRemaining == null) return '';
+    return _formatDuration(_sleepRemaining!);
+  }
+
   PlayerProvider({
     AudioPlayerService? audioService,
     StorageService? storageService,
@@ -123,6 +140,7 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void _onTrackChanged(int? index) {
+    final previousSongId = _currentSong?.id;
     if (index != null && index >= 0 && index < _audioService.currentQueue.length) {
       _currentSong = _audioService.currentQueue[index];
     } else {
@@ -136,6 +154,16 @@ class PlayerProvider extends ChangeNotifier {
         _userCustomQueue.removeRange(0, userIdx + 1);
       }
     }
+
+    // Stop playback if "End of track" sleep timer was active and track changed naturally
+    if (_stopAfterCurrentTrack && !_isManualTrackChange && _sleepEndTrackId != null) {
+      if (_currentSong == null || _currentSong!.id != previousSongId || _currentSong!.id != _sleepEndTrackId) {
+        _stopAfterCurrentTrack = false;
+        _sleepEndTrackId = null;
+        _audioService.pause();
+      }
+    }
+    _isManualTrackChange = false;
 
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
@@ -174,6 +202,12 @@ class PlayerProvider extends ChangeNotifier {
         _storageService.incrementPlayCount(_currentSong!.id);
       }
     }
+    if (_stopAfterCurrentTrack) {
+      _stopAfterCurrentTrack = false;
+      _sleepEndTrackId = null;
+      _audioService.pause();
+      notifyListeners();
+    }
   }
 
   // ==========================================
@@ -195,8 +229,10 @@ class PlayerProvider extends ChangeNotifier {
     _currentSong = song;
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
+    _isManualTrackChange = true;
     notifyListeners();
 
+    await _audioService.setVolume(1.0);
     await _audioService.setPlaylist(
       targetQueue,
       initialIndex: initialIndex >= 0 ? initialIndex : 0,
@@ -287,6 +323,7 @@ class PlayerProvider extends ChangeNotifier {
 
   /// Skip directly to a song in the queue by its index
   Future<void> skipToQueueItem(int index) async {
+    _isManualTrackChange = true;
     await _audioService.seekToIndex(index);
     notifyListeners();
   }
@@ -296,19 +333,96 @@ class PlayerProvider extends ChangeNotifier {
     if (_isPlaying) {
       await _audioService.pause();
     } else {
+      await _audioService.setVolume(1.0);
       await _audioService.play();
     }
   }
 
-  Future<void> play() => _audioService.play();
+  Future<void> play() async {
+    await _audioService.setVolume(1.0);
+    await _audioService.play();
+  }
 
   Future<void> pause() => _audioService.pause();
 
-  Future<void> next() => _audioService.skipToNext();
+  Future<void> next() async {
+    _isManualTrackChange = true;
+    await _audioService.skipToNext();
+  }
 
-  Future<void> previous() => _audioService.skipToPrevious();
+  Future<void> previous() async {
+    _isManualTrackChange = true;
+    await _audioService.skipToPrevious();
+  }
 
   Future<void> seek(Duration position) => _audioService.seek(position);
+
+  // ==========================================
+  // SLEEP TIMER CONTROLS
+  // ==========================================
+
+  /// Starts a timed sleep timer with a smooth 5-second volume fade-out before pausing.
+  void setSleepTimer(Duration duration) {
+    _sleepTimer?.cancel();
+    _stopAfterCurrentTrack = false;
+    _sleepEndTrackId = null;
+
+    if (duration <= Duration.zero) {
+      _sleepRemaining = null;
+      _audioService.setVolume(1.0);
+      notifyListeners();
+      return;
+    }
+
+    _sleepRemaining = duration;
+    _audioService.setVolume(1.0);
+    notifyListeners();
+
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (_sleepRemaining == null) {
+        timer.cancel();
+        return;
+      }
+
+      final nextSeconds = _sleepRemaining!.inSeconds - 1;
+      if (nextSeconds <= 0) {
+        timer.cancel();
+        _sleepRemaining = null;
+        await _audioService.pause();
+        // Restore full volume immediately after pausing so next manual play works cleanly
+        await _audioService.setVolume(1.0);
+        notifyListeners();
+      } else {
+        _sleepRemaining = Duration(seconds: nextSeconds);
+        // Smooth fade-out during the final 5 seconds
+        if (nextSeconds <= 5) {
+          await _audioService.setVolume(nextSeconds / 5.0);
+        }
+        notifyListeners();
+      }
+    });
+  }
+
+  /// Configures the player to pause automatically once the current track ends.
+  void setSleepAtEndOfTrack() {
+    _sleepTimer?.cancel();
+    _sleepRemaining = null;
+    _stopAfterCurrentTrack = true;
+    _sleepEndTrackId = _currentSong?.id;
+    _audioService.setVolume(1.0);
+    notifyListeners();
+  }
+
+  /// Cancels any active sleep timer and restores full playback volume.
+  void cancelSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepRemaining = null;
+    _stopAfterCurrentTrack = false;
+    _sleepEndTrackId = null;
+    _audioService.setVolume(1.0);
+    notifyListeners();
+  }
 
   /// Toggle shuffle mode
   Future<void> toggleShuffle() async {
@@ -388,6 +502,7 @@ class PlayerProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _playerStateSub?.cancel();
     _positionSub?.cancel();
     _durationSub?.cancel();
