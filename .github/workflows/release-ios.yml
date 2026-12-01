@@ -1,0 +1,87 @@
+name: Build & Release iOS IPA (Unsigned)
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - dev
+      - main
+    paths:
+      - 'lib/**'
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/release-ios.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target GitHub release tag (defaults to latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.6'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Rust iOS target for audiotags
+        run: |
+          if command -v rustup >/dev/null 2>&1; then
+            rustup target add aarch64-apple-ios || true
+          fi
+
+      - name: Install Dart & iOS dependencies
+        run: flutter pub get
+
+      - name: Build unsigned iOS release
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Runner.app into unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -q dynamics-ios-unsigned.ipa Payload
+          rm -rf Payload
+          ls -lh dynamics-ios-unsigned.ipa
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamics-ios-unsigned-ipa
+          path: dynamics-ios-unsigned.ipa
+          retention-days: 14
+
+      - name: Attach IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          if [ -z "$TAG" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+          fi
+
+          if [ -n "$TAG" ]; then
+            echo "Uploading dynamics-ios-unsigned.ipa to release $TAG..."
+            gh release upload "$TAG" dynamics-ios-unsigned.ipa --clobber
+          else
+            echo "No release found yet; skipping release asset upload."
+          fi

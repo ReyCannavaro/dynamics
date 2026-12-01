@@ -4,19 +4,25 @@
 
 # dynamics.
 
-**Dynamics** is an ad-free Cloud & Offline Android music player built with **Flutter**, backed by **Cloudflare R2 + D1** for audio streaming and **Hive** for permanent offline playback.
+**Dynamics** is an ad-free Cloud & Offline music player built with **Flutter**, backed by **Cloudflare R2 + D1** for audio streaming and **Hive** for permanent offline playback.
 
 <p align="left">
   <a href="https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk">
     <img src="https://img.shields.io/badge/Download_APK-Android_Release-1ED760?style=for-the-badge&logo=android&logoColor=121212" alt="Download Android APK" />
   </a>
   &nbsp;
+  <a href="https://github.com/ReyCannavaro/dynamics/releases/latest/download/dynamics-ios-unsigned.ipa">
+    <img src="https://img.shields.io/badge/Download_IPA-iOS_Sideload-FFFFFF?style=for-the-badge&logo=apple&logoColor=121212" alt="Download iOS IPA" />
+  </a>
+  &nbsp;
   <a href="https://github.com/ReyCannavaro/dynamics/releases/latest">
-    <img src="https://img.shields.io/badge/GitHub_Releases-v1.0.0-181818?style=for-the-badge&logo=github&logoColor=FFFFFF" alt="GitHub Releases" />
+    <img src="https://img.shields.io/badge/GitHub_Releases-v1.0.2-181818?style=for-the-badge&logo=github&logoColor=FFFFFF" alt="GitHub Releases" />
   </a>
 </p>
 
-> Direct download: **[app-release.apk](https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk)** · View all builds on **[Releases](https://github.com/ReyCannavaro/dynamics/releases/latest)**
+> **Direct Downloads:** Android **[app-release.apk](https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk)** · iOS **[dynamics-ios-unsigned.ipa](https://github.com/ReyCannavaro/dynamics/releases/latest/download/dynamics-ios-unsigned.ipa)** · View all builds on **[Releases](https://github.com/ReyCannavaro/dynamics/releases/latest)**
+>
+> **iPhone / iPad (iOS) Note:** Because `dynamics-ios-unsigned.ipa` is built unsigned via GitHub Actions (free, without a paid Apple Developer account), install it onto your iPhone using **[Sideloadly](https://sideloadly.io/)** or **[AltStore](https://altstore.io/)** / **SideStore** with your free Apple ID (or **TrollStore** if supported). Free Apple ID sideloads expire every 7 days unless refreshed.
 
 ---
 

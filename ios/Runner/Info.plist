@@ -47,6 +47,14 @@
 			</array>
 		</dict>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Dynamics needs media library access only if you pick local audio tracks.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Dynamics lets you choose an image from your photos for your profile avatar and playlist covers.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
