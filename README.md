@@ -1,17 +1,60 @@
-# dynamics
+<p align="center">
+  <img src=".github/social-preview.png" alt="Dynamics — Cloud & Offline Music Player" width="100%" />
+</p>
 
-A new Flutter project.
+# dynamics.
 
-## Getting Started
+**Dynamics** is an ad-free Cloud & Offline Android music player built with **Flutter**, backed by **Cloudflare R2 + D1** for audio streaming and **Hive** for permanent offline playback.
 
-This project is a starting point for a Flutter application.
+<p align="left">
+  <a href="https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk">
+    <img src="https://img.shields.io/badge/Download_APK-Android_Release-1ED760?style=for-the-badge&logo=android&logoColor=121212" alt="Download Android APK" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/ReyCannavaro/dynamics/releases/latest">
+    <img src="https://img.shields.io/badge/GitHub_Releases-v1.0.0-181818?style=for-the-badge&logo=github&logoColor=FFFFFF" alt="GitHub Releases" />
+  </a>
+</p>
 
-A few resources to get you started if this is your first Flutter project:
+> Direct download: **[app-release.apk](https://github.com/ReyCannavaro/dynamics/releases/latest/download/app-release.apk)** · View all builds on **[Releases](https://github.com/ReyCannavaro/dynamics/releases/latest)**
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+---
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Core Features
+
+- **Cloud-First Global Library (`Cloudflare R2 + D1`)**: Syncs the shared catalog automatically over HTTPS and streams audio immediately with HTTP `206 Partial Content` range seeking.
+- **One-Tap Offline Downloads**: Save individual tracks or download the catalog into the app's internal storage (`cloud_downloads`) with live progress tracking and an offline-only `Downloaded` filter.
+- **Synchronized Karaoke Lyrics (`LRCLIB`)**: Multi-tier lyrics lookup (`/api/get` exact → relaxed without album → `/api/search` ranked matching + local `.lrc` sidecar check), cached permanently in Hive for offline karaoke scrolling.
+- **Audio DSP & Transitions**: 5-band Android hardware Equalizer with presets, playback speed control (`0.75x`–`2.0x`), equal-power cos/sin Crossfade (`Off` / `2s`–`10s`), and Sleep Timer with smooth fade-out.
+- **Background Playback & Gestures**: Native Android lock-screen media controls via `just_audio` & `just_audio_background`, adaptive album art backdrops, swipe-to-queue gestures, Artists & Albums hubs.
+- **Offline Profile, Wrapped & Backup**: Local listening stats, Top Played Tracks, shareable **Dynamics Wrapped** PNG card, and portable JSON backup/restore.
+
+---
+
+## Architecture
+
+```text
+lib/
+├── core/         # Design tokens (theme.dart), API & Hive constants, album color extractor
+├── models/       # Song (cloud + offline paths), Playlist, LyricLine, UserProfile
+├── services/     # AudioPlayerService, CloudSyncService, LyricsService, StorageService, BackupService
+├── providers/    # LibraryProvider, PlayerProvider, PlaylistProvider, ProfileProvider
+└── ui/           # Screens (Home, Search, Queue, Player, Lyrics, Profile) & widgets
+
+cloudflare-worker/
+├── src/index.js  # Cloudflare Worker API (/api/tracks, /stream/:id with Range 206, /cover/:id)
+├── schema.sql    # D1 SQLite tracks schema
+└── wrangler.jsonc
+```
+
+---
+
+## Build From Source
+
+```bash
+flutter pub get
+flutter analyze
+flutter build apk --release
+```
+
+The release APK is output to `build/app/outputs/flutter-apk/app-release.apk`.
