@@ -20,7 +20,7 @@
   </a>
   &nbsp;
   <a href="https://github.com/ReyCannavaro/dynamics/releases/latest">
-    <img src="https://img.shields.io/badge/GitHub_Releases-v1.1.0-181818?style=for-the-badge&logo=github&logoColor=FFFFFF" alt="GitHub Releases" />
+    <img src="https://img.shields.io/badge/GitHub_Releases-v1.1.1-181818?style=for-the-badge&logo=github&logoColor=FFFFFF" alt="GitHub Releases" />
   </a>
 </p>
 
