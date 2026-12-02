@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/color_extractor.dart';
 import '../../core/constants.dart';
 import '../../core/theme.dart';
 import '../../models/playlist.dart';
@@ -11,17 +12,24 @@ import '../../models/song.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
+import '../../providers/profile_provider.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/desktop_media_hero.dart';
+import '../widgets/desktop_shell_scope.dart';
+import '../widgets/desktop_track_table.dart';
+import '../widgets/playlist_art_box.dart';
 import '../widgets/song_tile.dart';
 import 'player_screen.dart';
 
 /// Screen displaying a specific playlist with track listing, playback controls, and cover editing
 class PlaylistDetailScreen extends StatelessWidget {
   final String playlistId;
+  final bool embeddedDesktop;
 
   const PlaylistDetailScreen({
     super.key,
     required this.playlistId,
+    this.embeddedDesktop = false,
   });
 
   void _openFullPlayer(BuildContext context) {
@@ -126,7 +134,12 @@ class PlaylistDetailScreen extends StatelessWidget {
                 Navigator.of(dialogCtx).pop();
               }
               if (context.mounted) {
-                Navigator.of(context).pop();
+                final desktop = DesktopShellScope.maybeOf(context);
+                if (desktop != null) {
+                  desktop.openHome();
+                } else {
+                  Navigator.of(context).pop();
+                }
               }
             },
             child: const Text('Delete', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -278,6 +291,25 @@ class PlaylistDetailScreen extends StatelessWidget {
               (s.remoteCoverUrl != null && s.remoteCoverUrl!.isNotEmpty),
           orElse: () => const Song(id: '', title: '', artist: '', album: '', durationMs: 0, filePath: ''),
         );
+
+        if (embeddedDesktop) {
+          return _DesktopPlaylistBody(
+            playlist: playlist,
+            songs: songs,
+            isLikedSongs: isLikedSongs,
+            totalDurationLabel: _formatTotalDuration(totalDurationMs),
+            artSampleSong: firstSongWithArt.id.isNotEmpty ? firstSongWithArt : null,
+            onShowAddSongs: () => _showAddSongsSheet(context, playlist),
+            onEditCover: () => _showCoverOptions(context, playlist, playlistProvider),
+            onRename: () => _showRenameDialog(context, playlist),
+            onDelete: () => _confirmDelete(context, playlist),
+            onRemoveSong: isLikedSongs
+                ? null
+                : (song) async {
+                    await playlistProvider.removeSongFromPlaylist(playlist.id, song.id);
+                  },
+          );
+        }
 
         return Scaffold(
           backgroundColor: DynamicsTheme.nearBlack,
@@ -701,6 +733,410 @@ class PlaylistDetailScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _DesktopPlaylistBody extends StatefulWidget {
+  final Playlist playlist;
+  final List<Song> songs;
+  final bool isLikedSongs;
+  final String totalDurationLabel;
+  final Song? artSampleSong;
+  final VoidCallback onShowAddSongs;
+  final VoidCallback onEditCover;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+  final ValueChanged<Song>? onRemoveSong;
+
+  const _DesktopPlaylistBody({
+    required this.playlist,
+    required this.songs,
+    required this.isLikedSongs,
+    required this.totalDurationLabel,
+    required this.artSampleSong,
+    required this.onShowAddSongs,
+    required this.onEditCover,
+    required this.onRename,
+    required this.onDelete,
+    required this.onRemoveSong,
+  });
+
+  @override
+  State<_DesktopPlaylistBody> createState() => _DesktopPlaylistBodyState();
+}
+
+class _DesktopPlaylistBodyState extends State<_DesktopPlaylistBody> {
+  final TextEditingController _filterController = TextEditingController();
+  bool _showSearch = false;
+  Color _accentColor = const Color(0xFF282828);
+  String? _resolvedArtKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveAccent();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopPlaylistBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlist.id != widget.playlist.id ||
+        oldWidget.artSampleSong?.id != widget.artSampleSong?.id) {
+      _filterController.clear();
+      _showSearch = false;
+      _resolveAccent();
+    }
+  }
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _resolveAccent() async {
+    if (widget.isLikedSongs) {
+      if (mounted) setState(() => _accentColor = const Color(0xFF450AF5));
+      return;
+    }
+    final sample = widget.artSampleSong;
+    if (sample == null) {
+      if (mounted) setState(() => _accentColor = const Color(0xFF282828));
+      return;
+    }
+    if (_resolvedArtKey == sample.id) return;
+    _resolvedArtKey = sample.id;
+    final extracted = await AlbumColorExtractor.extractDominantColor(
+      sample.id,
+      sample.coverArtBytes,
+    );
+    if (mounted && _resolvedArtKey == sample.id) {
+      setState(() => _accentColor = extracted);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = context.watch<PlayerProvider>();
+    final library = context.watch<LibraryProvider>();
+    final profile = context.watch<ProfileProvider>();
+
+    final query = _filterController.text.trim().toLowerCase();
+    final filteredSongs = query.isEmpty
+        ? widget.songs
+        : widget.songs
+            .where(
+              (s) =>
+                  s.title.toLowerCase().contains(query) ||
+                  s.artist.toLowerCase().contains(query) ||
+                  s.album.toLowerCase().contains(query),
+            )
+            .toList();
+
+    final isThisPlaylistPlaying = player.currentSong != null &&
+        widget.songs.any((s) => s.id == player.currentSong!.id) &&
+        player.contextTitle == widget.playlist.name;
+
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: DesktopMediaHero(
+            accentColor: _accentColor,
+            typeLabel: widget.isLikedSongs ? 'Playlist' : 'Offline Playlist',
+            title: widget.playlist.name,
+            onArtworkTap: widget.isLikedSongs ? null : widget.onEditCover,
+            artwork: Stack(
+              children: [
+                PlaylistArtBox(
+                  playlist: widget.playlist,
+                  songs: widget.songs,
+                  isLikedSongs: widget.isLikedSongs,
+                  size: 188,
+                  borderRadius: DynamicsTheme.radiusCard,
+                ),
+                if (!widget.isLikedSongs)
+                  Positioned(
+                    bottom: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: DynamicsTheme.nearBlack.withValues(alpha: 0.8),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: DynamicsTheme.borderGray),
+                      ),
+                      child: const Icon(
+                        Icons.photo_camera_rounded,
+                        size: 15,
+                        color: DynamicsTheme.spotifyGreen,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            subtitle: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  profile.displayName,
+                  style: const TextStyle(
+                    color: DynamicsTheme.textBase,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Text('•', style: TextStyle(color: DynamicsTheme.textMuted)),
+                Text(
+                  '${widget.songs.length} ${widget.songs.length == 1 ? 'song' : 'songs'}, ${widget.totalDurationLabel}',
+                  style: const TextStyle(
+                    color: DynamicsTheme.textMuted,
+                    fontSize: 13.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Desktop Action Bar: Big Green Play, Shuffle, Repeat, + Add songs, Filter, Menu
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 8, 28, 16),
+            child: Row(
+              children: [
+                Tooltip(
+                  message: isThisPlaylistPlaying && player.isPlaying ? 'Pause' : 'Play playlist',
+                  child: Material(
+                    color: widget.songs.isNotEmpty
+                        ? DynamicsTheme.spotifyGreen
+                        : DynamicsTheme.midDark,
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: widget.songs.isEmpty
+                          ? null
+                          : () {
+                              if (isThisPlaylistPlaying && player.isPlaying) {
+                                player.pause();
+                              } else if (isThisPlaylistPlaying && !player.isPlaying) {
+                                player.play();
+                              } else {
+                                final queueToPlay = player.isShuffle
+                                    ? (List<Song>.from(widget.songs)..shuffle(Random()))
+                                    : widget.songs;
+                                player.playQueue(
+                                  queueToPlay,
+                                  initialIndex: 0,
+                                  contextTitle: widget.playlist.name,
+                                );
+                              }
+                            },
+                      child: SizedBox(
+                        width: 54,
+                        height: 54,
+                        child: Icon(
+                          isThisPlaylistPlaying && player.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: widget.songs.isNotEmpty
+                              ? Colors.black
+                              : DynamicsTheme.textSubtle,
+                          size: 34,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                IconButton(
+                  tooltip: 'Shuffle',
+                  icon: const Icon(Icons.shuffle_rounded, size: 24),
+                  color: player.isShuffle
+                      ? DynamicsTheme.spotifyGreen
+                      : DynamicsTheme.textMuted,
+                  onPressed: () => player.toggleShuffle(),
+                ),
+                IconButton(
+                  tooltip: 'Repeat',
+                  icon: Icon(
+                    player.loopMode == LoopMode.one
+                        ? Icons.repeat_one_rounded
+                        : Icons.repeat_rounded,
+                    size: 24,
+                  ),
+                  color: player.loopMode != LoopMode.off
+                      ? DynamicsTheme.spotifyGreen
+                      : DynamicsTheme.textMuted,
+                  onPressed: () => player.toggleRepeat(),
+                ),
+                if (!widget.isLikedSongs) ...[
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: widget.onShowAddSongs,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: DynamicsTheme.textBase,
+                      side: const BorderSide(color: DynamicsTheme.borderGray),
+                      shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 18, color: DynamicsTheme.spotifyGreen),
+                    label: const Text(
+                      'Add songs',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  PopupMenuButton<String>(
+                    tooltip: 'More options for ${widget.playlist.name}',
+                    icon: const Icon(Icons.more_horiz_rounded, color: DynamicsTheme.textMuted, size: 24),
+                    color: DynamicsTheme.darkSurface,
+                    shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
+                    onSelected: (val) {
+                      if (val == 'cover') {
+                        widget.onEditCover();
+                      } else if (val == 'rename') {
+                        widget.onRename();
+                      } else if (val == 'delete') {
+                        widget.onDelete();
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      const PopupMenuItem(
+                        value: 'cover',
+                        child: Text('Edit playlist photo', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                      ),
+                      const PopupMenuItem(
+                        value: 'rename',
+                        child: Text('Rename playlist', style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13)),
+                      ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete playlist', style: TextStyle(color: DynamicsTheme.negativeRed, fontSize: 13)),
+                      ),
+                    ],
+                  ),
+                ],
+                const Spacer(),
+                if (_showSearch)
+                  Container(
+                    width: 220,
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: DynamicsTheme.midDark,
+                      borderRadius: DynamicsTheme.radiusSmall,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.search_rounded, size: 17, color: DynamicsTheme.textMuted),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: TextField(
+                            controller: _filterController,
+                            autofocus: true,
+                            style: const TextStyle(color: DynamicsTheme.textBase, fontSize: 13),
+                            cursorColor: DynamicsTheme.spotifyGreen,
+                            decoration: const InputDecoration(
+                              hintText: 'Find in playlist',
+                              hintStyle: TextStyle(color: DynamicsTheme.textSubtle, fontSize: 12.5),
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                IconButton(
+                  tooltip: _showSearch ? 'Close filter' : 'Search in playlist',
+                  icon: Icon(_showSearch ? Icons.close_rounded : Icons.search_rounded, size: 20),
+                  color: _showSearch ? DynamicsTheme.spotifyGreen : DynamicsTheme.textMuted,
+                  onPressed: () {
+                    setState(() {
+                      _showSearch = !_showSearch;
+                      if (!_showSearch) _filterController.clear();
+                    });
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Empty State or Track Table
+        if (widget.songs.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      widget.isLikedSongs ? Icons.favorite_border_rounded : Icons.music_note_rounded,
+                      size: 48,
+                      color: DynamicsTheme.textSubtle,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      widget.isLikedSongs ? 'No Liked Songs yet' : 'This playlist is empty',
+                      style: const TextStyle(
+                        color: DynamicsTheme.textBase,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.isLikedSongs
+                          ? 'Save tracks to Liked Songs to see them collected here.'
+                          : 'Add songs directly from your library into "${widget.playlist.name}".',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 13),
+                    ),
+                    if (!widget.isLikedSongs) ...[
+                      const SizedBox(height: 18),
+                      ElevatedButton.icon(
+                        onPressed: widget.onShowAddSongs,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: DynamicsTheme.textBase,
+                          foregroundColor: DynamicsTheme.nearBlack,
+                          shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                          elevation: 0,
+                        ),
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                        label: const Text(
+                          'ADD SONGS',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 1.2),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          )
+        else
+          SliverToBoxAdapter(
+            child: DesktopTrackTable(
+              songs: filteredSongs,
+              contextTitle: widget.playlist.name,
+              emptyTitle: 'No matching songs in playlist',
+              emptySubtitle: 'Try clearing the filter inside "${widget.playlist.name}".',
+              onRemoveFromPlaylist: widget.onRemoveSong,
+              onDelete: (s) => library.deleteSong(s.id),
+            ),
+          ),
+
+        const SliverToBoxAdapter(child: SizedBox(height: 36)),
+      ],
     );
   }
 }

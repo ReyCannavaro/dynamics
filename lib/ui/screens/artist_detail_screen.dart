@@ -10,6 +10,8 @@ import '../../models/song.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/desktop_media_hero.dart';
+import '../widgets/desktop_track_table.dart';
 import '../widgets/song_tile.dart';
 import 'player_screen.dart';
 
@@ -17,11 +19,13 @@ import 'player_screen.dart';
 class ArtistDetailScreen extends StatefulWidget {
   final String title;
   final bool isAlbum;
+  final bool embeddedDesktop;
 
   const ArtistDetailScreen({
     super.key,
     required this.title,
     this.isAlbum = false,
+    this.embeddedDesktop = false,
   });
 
   @override
@@ -68,6 +72,116 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
     final isContextPlaying = player.currentSong != null &&
         player.contextTitle == widget.title &&
         songs.any((s) => s.id == player.currentSong!.id);
+
+    if (widget.embeddedDesktop) {
+      return CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: DesktopMediaHero(
+              accentColor: _headerColor,
+              typeLabel: widget.isAlbum ? 'Album' : 'Artist',
+              title: widget.title,
+              artwork: AlbumArtImage(
+                bytes: heroBytes,
+                imageUrl: sampleWithArt?.remoteCoverUrl,
+                size: 184,
+                borderRadius: widget.isAlbum
+                    ? DynamicsTheme.radiusCard
+                    : DynamicsTheme.radiusFullPill,
+              ),
+              subtitle: Text(
+                '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}${songs.isNotEmpty ? ' • $durationLabel' : ''}',
+                style: const TextStyle(
+                  color: DynamicsTheme.textMuted,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+          if (songs.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(28, 8, 28, 18),
+                child: Row(
+                  children: [
+                    Tooltip(
+                      message: isContextPlaying && player.isPlaying ? 'Pause' : 'Play',
+                      child: Material(
+                        color: DynamicsTheme.spotifyGreen,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            if (isContextPlaying && player.isPlaying) {
+                              player.pause();
+                            } else if (isContextPlaying && !player.isPlaying) {
+                              player.play();
+                            } else {
+                              final queueToPlay = player.isShuffle
+                                  ? (List<Song>.from(songs)..shuffle(Random()))
+                                  : songs;
+                              player.playQueue(
+                                queueToPlay,
+                                initialIndex: 0,
+                                contextTitle: widget.title,
+                              );
+                            }
+                          },
+                          child: SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: Icon(
+                              isContextPlaying && player.isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.black,
+                              size: 32,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    IconButton(
+                      tooltip: 'Shuffle',
+                      icon: const Icon(Icons.shuffle_rounded, size: 24),
+                      color: player.isShuffle
+                          ? DynamicsTheme.spotifyGreen
+                          : DynamicsTheme.textMuted,
+                      onPressed: () => player.toggleShuffle(),
+                    ),
+                    IconButton(
+                      tooltip: 'Repeat',
+                      icon: Icon(
+                        player.loopMode == LoopMode.one
+                            ? Icons.repeat_one_rounded
+                            : Icons.repeat_rounded,
+                        size: 24,
+                      ),
+                      color: player.loopMode != LoopMode.off
+                          ? DynamicsTheme.spotifyGreen
+                          : DynamicsTheme.textMuted,
+                      onPressed: () => player.toggleRepeat(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: DesktopTrackTable(
+              songs: songs,
+              contextTitle: widget.title,
+              showAlbumColumn: !widget.isAlbum,
+              emptyTitle: 'No tracks found',
+              emptySubtitle: 'No tracks matched "${widget.title}" in your library.',
+              onDelete: (s) => library.deleteSong(s.id),
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 36)),
+        ],
+      );
+    }
 
     return Scaffold(
       backgroundColor: DynamicsTheme.nearBlack,

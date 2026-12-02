@@ -11,10 +11,14 @@ import '../../services/lyrics_service.dart';
 /// Real-time karaoke synchronized lyrics screen with auto-scroll and tap-to-seek
 class LyricsScreen extends StatefulWidget {
   final Song song;
+  final bool embeddedDesktop;
+  final VoidCallback? onCloseEmbedded;
 
   const LyricsScreen({
     super.key,
     required this.song,
+    this.embeddedDesktop = false,
+    this.onCloseEmbedded,
   });
 
   @override
@@ -130,48 +134,82 @@ class _LyricsScreenState extends State<LyricsScreen> {
       });
     }
 
-    return Scaffold(
-      backgroundColor: DynamicsTheme.nearBlack,
-      body: AnimatedContainer(
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              _backdropColor,
-              Color.lerp(_backdropColor, DynamicsTheme.nearBlack, 0.55) ?? DynamicsTheme.nearBlack,
-              DynamicsTheme.nearBlack,
-            ],
-            stops: const [0.0, 0.55, 1.0],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // Top Bar
-              _buildTopBar(context),
-
-              // Lyrics List or Empty/Loading State
-              Expanded(
-                child: _isLoading
-                    ? const Center(
-                        child: CircularProgressIndicator(
-                          valueColor: AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
-                        ),
-                      )
-                    : _lyrics.isEmpty
-                        ? _buildEmptyLyricsState()
-                        : _buildLyricsList(player, activeIndex),
-              ),
-
-              // Bottom Mini Scrubber & Play/Pause
-              _buildBottomControls(player),
-            ],
-          ),
+    final content = AnimatedContainer(
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            _backdropColor,
+            Color.lerp(_backdropColor, DynamicsTheme.nearBlack, 0.55) ?? DynamicsTheme.nearBlack,
+            DynamicsTheme.nearBlack,
+          ],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
+      child: SafeArea(
+        top: !widget.embeddedDesktop,
+        bottom: !widget.embeddedDesktop,
+        child: Column(
+          children: [
+            if (!widget.embeddedDesktop)
+              _buildTopBar(context)
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 16, 20, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${_activeSong.title}  •  ${_activeSong.artist}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.72),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (widget.onCloseEmbedded != null)
+                      IconButton(
+                        tooltip: 'Close lyrics view',
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                        color: DynamicsTheme.textMuted,
+                        onPressed: widget.onCloseEmbedded,
+                      ),
+                  ],
+                ),
+              ),
+
+            // Lyrics List or Empty/Loading State
+            Expanded(
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        valueColor: AlwaysStoppedAnimation<Color>(DynamicsTheme.spotifyGreen),
+                      ),
+                    )
+                  : _lyrics.isEmpty
+                      ? _buildEmptyLyricsState()
+                      : _buildLyricsList(player, activeIndex),
+            ),
+
+            if (!widget.embeddedDesktop) _buildBottomControls(player),
+          ],
+        ),
+      ),
+    );
+
+    if (widget.embeddedDesktop) {
+      return content;
+    }
+
+    return Scaffold(
+      backgroundColor: DynamicsTheme.nearBlack,
+      body: content,
     );
   }
 
@@ -241,9 +279,10 @@ class _LyricsScreenState extends State<LyricsScreen> {
   }
 
   Widget _buildLyricsList(PlayerProvider player, int activeIndex) {
+    final horizontalPad = widget.embeddedDesktop ? 56.0 : 24.0;
     return ListView.builder(
       controller: _scrollController,
-      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
+      padding: EdgeInsets.symmetric(horizontal: horizontalPad, vertical: 36.0),
       itemCount: _lyrics.length,
       itemBuilder: (context, index) {
         final line = _lyrics[index];
@@ -256,39 +295,46 @@ class _LyricsScreenState extends State<LyricsScreen> {
 
         if (isActive) {
           textColor = DynamicsTheme.textBase;
-          fontSize = 22.0;
+          fontSize = widget.embeddedDesktop ? 28.0 : 22.0;
           fontWeight = FontWeight.w800;
         } else if (isPast) {
           textColor = Colors.white.withValues(alpha: 0.72);
-          fontSize = 17.0;
+          fontSize = widget.embeddedDesktop ? 22.0 : 17.0;
           fontWeight = FontWeight.w600;
         } else {
           textColor = Colors.white.withValues(alpha: 0.42);
-          fontSize = 17.0;
+          fontSize = widget.embeddedDesktop ? 22.0 : 17.0;
           fontWeight = FontWeight.w600;
         }
 
-        return GestureDetector(
-          onTap: () {
-            // Instant seek to tapped lyric line
-            if (line.timestamp > Duration.zero) {
-              player.seek(line.timestamp);
-            }
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12.0),
-            child: AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOut,
-              style: TextStyle(
-                color: textColor,
-                fontSize: fontSize,
-                fontWeight: fontWeight,
-                height: 1.35,
-                letterSpacing: -0.3,
+        return MouseRegion(
+          cursor: line.timestamp > Duration.zero
+              ? SystemMouseCursors.click
+              : MouseCursor.defer,
+          child: GestureDetector(
+            onTap: () {
+              // Instant seek to tapped lyric line
+              if (line.timestamp > Duration.zero) {
+                player.seek(line.timestamp);
+              }
+            },
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: widget.embeddedDesktop ? 14.0 : 12.0,
               ),
-              child: Text(
-                line.text.isNotEmpty ? line.text : '♪',
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: fontSize,
+                  fontWeight: fontWeight,
+                  height: 1.35,
+                  letterSpacing: -0.3,
+                ),
+                child: Text(
+                  line.text.isNotEmpty ? line.text : '♪',
+                ),
               ),
             ),
           ),

@@ -30,6 +30,18 @@ class PlayerProvider extends ChangeNotifier {
   final List<Song> _userCustomQueue = [];
   List<Song> get userQueue => List.unmodifiable(_userCustomQueue);
 
+  final List<Song> _recentlyPlayed = [];
+  List<Song> get recentlyPlayed => List.unmodifiable(_recentlyPlayed);
+
+  void _recordRecentlyPlayed(Song? song) {
+    if (song == null) return;
+    _recentlyPlayed.removeWhere((s) => s.id == song.id);
+    _recentlyPlayed.insert(0, song);
+    if (_recentlyPlayed.length > 30) {
+      _recentlyPlayed.removeRange(30, _recentlyPlayed.length);
+    }
+  }
+
   /// Upcoming tracks from the active playlist / context
   List<Song> get upcomingContextQueue {
     final q = queue;
@@ -293,6 +305,7 @@ class PlayerProvider extends ChangeNotifier {
         _userCustomQueue.removeRange(0, userIdx + 1);
       }
     }
+    _recordRecentlyPlayed(_currentSong);
 
     // Stop playback if "End of track" sleep timer was active and track changed naturally
     if (_stopAfterCurrentTrack && !_isManualTrackChange && _sleepEndTrackId != null) {
@@ -399,6 +412,7 @@ class PlayerProvider extends ChangeNotifier {
     _userCustomQueue.clear();
     _queue = List.from(targetQueue);
     _currentSong = song;
+    _recordRecentlyPlayed(song);
     _milestoneCounted = false;
     _lastAccumulatedSecond = 0;
     _isManualTrackChange = true;

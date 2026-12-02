@@ -9,6 +9,8 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/playlist_provider.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/desktop_home_content.dart';
+import '../widgets/desktop_shell_scope.dart';
 import '../widgets/dynamics_logo.dart';
 import '../widgets/offline_download_card.dart';
 import '../widgets/pill_button.dart';
@@ -29,7 +31,84 @@ enum HomeFilter {
 
 /// Primary Home & Library Screen for Dynamics with Playlist support
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final bool embeddedDesktop;
+
+  const HomeScreen({super.key, this.embeddedDesktop = false});
+
+  /// Reusable dialog for creating a new playlist from either Home or Desktop Library sidebar.
+  static void showCreatePlaylistDialog(BuildContext context) {
+    final textController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: DynamicsTheme.darkSurface,
+        shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
+        title: const Text(
+          'New Playlist',
+          style: TextStyle(
+            color: DynamicsTheme.textBase,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
+        ),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          style: const TextStyle(color: DynamicsTheme.textBase),
+          cursorColor: DynamicsTheme.spotifyGreen,
+          decoration: const InputDecoration(
+            hintText: 'Give your playlist a name',
+            hintStyle: TextStyle(color: DynamicsTheme.textSubtle),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: DynamicsTheme.divider),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: DynamicsTheme.spotifyGreen, width: 2),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel', style: TextStyle(color: DynamicsTheme.textMuted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: DynamicsTheme.spotifyGreen,
+              foregroundColor: DynamicsTheme.nearBlack,
+              shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
+            ),
+            onPressed: () async {
+              final name = textController.text.trim();
+              if (name.isNotEmpty) {
+                final playlistProvider = Provider.of<PlaylistProvider?>(context, listen: false);
+                if (playlistProvider != null) {
+                  final newPlaylist = await playlistProvider.createPlaylist(name);
+                  if (dialogCtx.mounted) {
+                    Navigator.of(dialogCtx).pop();
+                    final desktop = DesktopShellScope.maybeOf(context);
+                    if (desktop != null) {
+                      desktop.openPlaylist(newPlaylist.id);
+                    } else {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PlaylistDetailScreen(playlistId: newPlaylist.id),
+                        ),
+                      );
+                    }
+                  }
+                } else {
+                  Navigator.of(dialogCtx).pop();
+                }
+              }
+            },
+            child: const Text('Create', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -93,72 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showCreatePlaylistDialog(BuildContext context) {
-    final textController = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: DynamicsTheme.darkSurface,
-        shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusCard),
-        title: const Text(
-          'New Playlist',
-          style: TextStyle(
-            color: DynamicsTheme.textBase,
-            fontWeight: FontWeight.w700,
-            fontSize: 18,
-          ),
-        ),
-        content: TextField(
-          controller: textController,
-          autofocus: true,
-          style: const TextStyle(color: DynamicsTheme.textBase),
-          cursorColor: DynamicsTheme.spotifyGreen,
-          decoration: const InputDecoration(
-            hintText: 'Give your playlist a name',
-            hintStyle: TextStyle(color: DynamicsTheme.textSubtle),
-            enabledBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: DynamicsTheme.divider),
-            ),
-            focusedBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: DynamicsTheme.spotifyGreen, width: 2),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: DynamicsTheme.textMuted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: DynamicsTheme.spotifyGreen,
-              foregroundColor: DynamicsTheme.nearBlack,
-              shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusPill),
-            ),
-            onPressed: () async {
-              final name = textController.text.trim();
-              if (name.isNotEmpty) {
-                final playlistProvider = Provider.of<PlaylistProvider?>(context, listen: false);
-                if (playlistProvider != null) {
-                  final newPlaylist = await playlistProvider.createPlaylist(name);
-                  if (dialogCtx.mounted) {
-                    Navigator.of(dialogCtx).pop();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => PlaylistDetailScreen(playlistId: newPlaylist.id),
-                      ),
-                    );
-                  }
-                } else {
-                  Navigator.of(dialogCtx).pop();
-                }
-              }
-            },
-            child: const Text('Create', style: TextStyle(fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
-    );
+    HomeScreen.showCreatePlaylistDialog(context);
   }
 
   Future<void> _handleBatchDownload(
@@ -204,6 +218,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.watch<LibraryProvider>();
     final player = context.watch<PlayerProvider>();
     final playlistProvider = context.watch<PlaylistProvider?>();
+
+    if (widget.embeddedDesktop) {
+      return DesktopHomeContent(
+        currentFilter: _currentFilter,
+        onFilterChanged: (f) => setState(() => _currentFilter = f),
+        onSyncCloud: () => _handleCloudSync(context, library),
+        onBatchDownload: () => _handleBatchDownload(context, library),
+        onCreatePlaylist: () => HomeScreen.showCreatePlaylistDialog(context),
+      );
+    }
 
     return Scaffold(
       backgroundColor: DynamicsTheme.nearBlack,
