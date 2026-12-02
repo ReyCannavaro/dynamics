@@ -232,9 +232,13 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('YOUR PLAYLISTS'), findsOneWidget);
-      expect(find.text('Liked Songs'), findsOneWidget);
+      expect(find.text('Your Library'), findsOneWidget);
+      expect(find.text('Create'), findsOneWidget);
+      expect(find.text('Liked Songs'), findsWidgets);
+      expect(find.text('What do you want to play?'), findsOneWidget);
       expect(find.text('Select a track to play'), findsOneWidget);
+      expect(find.text('Queue'), findsOneWidget);
+      expect(find.text('Recently played'), findsOneWidget);
       expect(find.byType(BottomNavigationBar), findsNothing);
 
       // Volume controls work cleanly
@@ -245,6 +249,130 @@ void main() {
       await playerProvider.toggleMute();
       expect(playerProvider.volume, 0.4);
     });
+
+    testWidgets(
+      'Spotify Desktop shell navigates Library modes, Playlist, Track Detail, Profile, and Split Lyrics + Queue',
+      (tester) async {
+        tester.view.physicalSize = const Size(1366, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const song1 = Song(
+          id: 'desk_song_1',
+          title: 'Gemilang',
+          artist: 'Perunggu',
+          album: 'Dalam Dinamika',
+          durationMs: 301000,
+          filePath: '/music/gemilang.mp3',
+          playCount: 7,
+        );
+        const song2 = Song(
+          id: 'desk_song_2',
+          title: 'Ini Abadi',
+          artist: 'Perunggu',
+          album: 'Memorandum',
+          durationMs: 232000,
+          filePath: '/music/ini_abadi.mp3',
+          playCount: 12,
+          isFavorite: true,
+        );
+
+        await tester.runAsync(() async {
+          await storage.saveSongs([song1, song2]);
+          await storage.saveLyrics(
+            song2.id,
+            '[00:01.00] Dihentak sunyi\n[00:05.00] Geram gusarmu mulai',
+          );
+        });
+
+        final libraryProvider = LibraryProvider(storageService: storage);
+        final playerProvider = PlayerProvider(storageService: storage);
+        final profileProvider = ProfileProvider(storageService: storage);
+        final playlistProvider = PlaylistProvider(storage: storage);
+
+        await tester.runAsync(() async {
+          final pl = await playlistProvider.createPlaylist('PROYEKgaji');
+          await playlistProvider.addSongToPlaylist(pl.id, song1.id);
+          await playlistProvider.addSongToPlaylist(pl.id, song2.id);
+        });
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: libraryProvider),
+              ChangeNotifierProvider.value(value: playerProvider),
+              ChangeNotifierProvider.value(value: profileProvider),
+              ChangeNotifierProvider.value(value: playlistProvider),
+            ],
+            child: MaterialApp(
+              theme: DynamicsTheme.themeData,
+              home: const MainScaffold(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // 1. Expand library to 2-col grid -> collapse to icon rail -> back to compact
+        await tester.tap(find.byTooltip('Show full library grid'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Show compact library'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Collapse Your Library'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Expand Your Library'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Expand Your Library'));
+        await tester.pumpAndSettle();
+        expect(find.text('Your Library'), findsOneWidget);
+
+        // 2. Click playlist in sidebar -> opens Spotify Playlist Detail inside center pane
+        await tester.tap(find.text('PROYEKgaji').first);
+        await tester.pump();
+        expect(find.text('Offline Playlist'), findsOneWidget);
+        expect(find.text('Album'), findsOneWidget);
+        expect(find.text('Dalam Dinamika'), findsOneWidget);
+        // Sidebar & Bottom Bar remain mounted
+        expect(find.text('Your Library'), findsOneWidget);
+        expect(find.byTooltip('Queue'), findsOneWidget);
+
+        // 3. Click track title -> opens Spotify Track Detail view inside center pane
+        await tester.tap(find.text('Ini Abadi').first);
+        await tester.pump();
+        expect(find.text('Single / Track'), findsOneWidget);
+        expect(find.text('More by Perunggu'), findsOneWidget);
+
+        // 4. Click "Lyrics & Queue" CTA while Right Queue panel is open -> split 2-pane Lyrics + Queue!
+        await tester.tap(find.text('Lyrics & Queue'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.textContaining('Dihentak sunyi'), findsOneWidget);
+        expect(find.text('Queue'), findsOneWidget);
+        expect(find.text('Recently played'), findsOneWidget);
+
+        // 5. Close & reopen Right Queue panel via toolbar icon
+        await tester.tap(find.byTooltip('Close queue panel'));
+        await tester.pump();
+        expect(find.text('Recently played'), findsNothing);
+
+        await tester.tap(find.byTooltip('Queue'));
+        await tester.pump();
+        expect(find.text('Recently played'), findsOneWidget);
+
+        // 6. Open Profile from top-right avatar, then navigate Back (<) and Home
+        await tester.tap(find.byTooltip('Rey Cannavaro (Profile & Wrapped)'));
+        await tester.pump();
+        expect(find.text('LISTENING TIME'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Go back'));
+        await tester.pump();
+        expect(find.text('Single / Track'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Home'));
+        await tester.pump();
+        expect(find.text('Your artists'), findsOneWidget);
+      },
+    );
 
     testWidgets('LyricsScreen renders Previous, Play/Pause, and Next controls with cached lyrics', (tester) async {
       const song = Song(

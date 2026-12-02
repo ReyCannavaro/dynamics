@@ -3,22 +3,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/constants.dart';
 import '../../core/theme.dart';
+import '../../models/song.dart';
+import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
-import '../../providers/playlist_provider.dart';
 import '../../services/audio_player_service.dart';
+import '../widgets/desktop_library_sidebar.dart';
 import '../widgets/desktop_player_bar.dart';
-import '../widgets/dynamics_logo.dart';
+import '../widgets/desktop_queue_panel.dart';
+import '../widgets/desktop_shell_scope.dart';
+import '../widgets/desktop_top_bar.dart';
+import '../widgets/desktop_track_detail_view.dart';
 import '../widgets/mini_player.dart';
+import 'artist_detail_screen.dart';
 import 'home_screen.dart';
-import 'search_screen.dart';
-import 'queue_screen.dart';
-import 'profile_screen.dart';
+import 'lyrics_screen.dart';
 import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
+import 'profile_screen.dart';
+import 'queue_screen.dart';
+import 'search_screen.dart';
 
-/// Main navigation scaffold adapting between Mobile bottom nav and Spotify Desktop sidebar + bar
+/// Main navigation scaffold adapting between Mobile bottom nav and Spotify Desktop 4-zone workspace.
 class MainScaffold extends StatefulWidget {
   const MainScaffold({super.key});
 
@@ -30,8 +36,25 @@ class MainScaffold extends StatefulWidget {
 }
 
 class _MainScaffoldState extends State<MainScaffold> {
+  // Mobile bottom-tab index
   int _currentIndex = 0;
   String? _lastShownPlaybackError;
+
+  // Desktop workspace state
+  final List<DesktopRoute> _desktopHistory = [const DesktopRoute.home()];
+  int _historyIndex = 0;
+  DesktopLibraryMode _libraryMode = DesktopLibraryMode.compact;
+  bool _isRightPanelOpen = true;
+  bool _isLyricsOpen = false;
+  final TextEditingController _desktopSearchController = TextEditingController();
+  final FocusNode _desktopSearchFocusNode = FocusNode();
+
+  final List<Widget> _mobileScreens = const [
+    HomeScreen(),
+    SearchScreen(),
+    QueueScreen(),
+    ProfileScreen(),
+  ];
 
   @override
   void initState() {
@@ -42,12 +65,57 @@ class _MainScaffoldState extends State<MainScaffold> {
     });
   }
 
-  final List<Widget> _screens = const [
-    HomeScreen(),
-    SearchScreen(),
-    QueueScreen(),
-    ProfileScreen(),
-  ];
+  @override
+  void dispose() {
+    _desktopSearchController.dispose();
+    _desktopSearchFocusNode.dispose();
+    super.dispose();
+  }
+
+  DesktopRoute get _currentDesktopRoute => _desktopHistory[_historyIndex];
+  bool get _canGoBackDesktop => _historyIndex > 0;
+  bool get _canGoForwardDesktop => _historyIndex < _desktopHistory.length - 1;
+
+  void _navigateDesktop(DesktopRoute route) {
+    setState(() {
+      _isLyricsOpen = false;
+      if (_currentDesktopRoute == route) {
+        return;
+      }
+      if (_historyIndex < _desktopHistory.length - 1) {
+        _desktopHistory.removeRange(_historyIndex + 1, _desktopHistory.length);
+      }
+      _desktopHistory.add(route);
+      _historyIndex = _desktopHistory.length - 1;
+    });
+  }
+
+  void _goBackDesktop() {
+    if (!_canGoBackDesktop) return;
+    setState(() {
+      _isLyricsOpen = false;
+      _historyIndex--;
+    });
+  }
+
+  void _goForwardDesktop() {
+    if (!_canGoForwardDesktop) return;
+    setState(() {
+      _isLyricsOpen = false;
+      _historyIndex++;
+    });
+  }
+
+  void _toggleLyricsDesktop(PlayerProvider player) {
+    if (player.currentSong == null) return;
+    setState(() {
+      _isLyricsOpen = !_isLyricsOpen;
+    });
+  }
+
+  void _openTrackDetailDesktop(Song song) {
+    _navigateDesktop(DesktopRoute.track(song));
+  }
 
   bool _isTypingInTextField() {
     final primary = FocusManager.instance.primaryFocus;
@@ -77,118 +145,237 @@ class _MainScaffoldState extends State<MainScaffold> {
     );
   }
 
-  Widget _buildDesktopSidebar(BuildContext context) {
-    final playlists = context.watch<PlaylistProvider>().playlists;
-    const navItems = [
-      (icon: Icons.home_outlined, activeIcon: Icons.home_filled, label: 'Library'),
-      (icon: Icons.search_outlined, activeIcon: Icons.search_rounded, label: 'Search'),
-      (icon: Icons.queue_music_outlined, activeIcon: Icons.queue_music_rounded, label: 'Queue'),
-      (icon: Icons.person_outline_rounded, activeIcon: Icons.person_rounded, label: 'Profile'),
-    ];
+  Widget _buildDesktopCenterContent(PlayerProvider player) {
+    if (_isLyricsOpen && player.currentSong != null) {
+      return LyricsScreen(
+        song: player.currentSong!,
+        embeddedDesktop: true,
+        onCloseEmbedded: () => setState(() => _isLyricsOpen = false),
+      );
+    }
 
-    return SizedBox(
-      width: 244,
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(
-            right: BorderSide(color: DynamicsTheme.darkCard, width: 1),
-          ),
-        ),
-        child: Material(
-          color: const Color(0xFF0A0A0A),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 20, 16, 16),
-                child: DynamicsLogo(fontSize: 20),
-              ),
-              for (int i = 0; i < navItems.length; i++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                  child: Material(
-                    color: _currentIndex == i ? DynamicsTheme.darkSurface : Colors.transparent,
-                    borderRadius: DynamicsTheme.radiusSmall,
-                    child: ListTile(
-                      dense: true,
-                      shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusSmall),
-                      leading: Icon(
-                        _currentIndex == i ? navItems[i].activeIcon : navItems[i].icon,
-                        color: _currentIndex == i ? DynamicsTheme.spotifyGreen : DynamicsTheme.textMuted,
-                        size: 21,
-                      ),
-                      title: Text(
-                        navItems[i].label,
-                        style: TextStyle(
-                          color: _currentIndex == i ? DynamicsTheme.textBase : DynamicsTheme.textMuted,
-                          fontWeight: _currentIndex == i ? FontWeight.w700 : FontWeight.w500,
-                          fontSize: 14,
-                        ),
-                      ),
-                      onTap: () => setState(() => _currentIndex = i),
-                    ),
-                  ),
-                ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 18, 16, 8),
-                child: Text(
-                  'YOUR PLAYLISTS',
-                  style: TextStyle(
-                    color: DynamicsTheme.textSubtle,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.4,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+    final route = _currentDesktopRoute;
+    switch (route.type) {
+      case DesktopRouteType.home:
+        return const HomeScreen(embeddedDesktop: true);
+      case DesktopRouteType.search:
+        return const SearchScreen(embeddedDesktop: true);
+      case DesktopRouteType.playlist:
+        return PlaylistDetailScreen(
+          key: ValueKey('pl_${route.id}'),
+          playlistId: route.id!,
+          embeddedDesktop: true,
+        );
+      case DesktopRouteType.artist:
+        return ArtistDetailScreen(
+          key: ValueKey('artist_${route.id}'),
+          title: route.id!,
+          embeddedDesktop: true,
+        );
+      case DesktopRouteType.album:
+        return ArtistDetailScreen(
+          key: ValueKey('album_${route.id}'),
+          title: route.id!,
+          isAlbum: true,
+          embeddedDesktop: true,
+        );
+      case DesktopRouteType.track:
+        return DesktopTrackDetailView(
+          key: ValueKey('track_${route.track?.id ?? route.id}'),
+          initialSong: route.track!,
+        );
+      case DesktopRouteType.profile:
+        return const ProfileScreen();
+    }
+  }
+
+  Widget _buildDesktopScaffold(BuildContext context, PlayerProvider player, double width) {
+    final route = _currentDesktopRoute;
+    final currentSong = player.currentSong;
+
+    // Keep sidebar and right queue panel responsive without squeezing center pane below ~380px
+    final effectiveLibraryMode = (width < 1100 && _libraryMode == DesktopLibraryMode.expanded)
+        ? DesktopLibraryMode.compact
+        : _libraryMode;
+    final showRightPanel = _isRightPanelOpen && width >= 1020;
+
+    return DesktopShellScope(
+      currentRoute: route,
+      isLyricsOpen: _isLyricsOpen,
+      isRightPanelOpen: showRightPanel,
+      openPlaylist: (id) => _navigateDesktop(DesktopRoute.playlist(id)),
+      openArtist: (name) => _navigateDesktop(DesktopRoute.artist(name)),
+      openAlbum: (name) => _navigateDesktop(DesktopRoute.album(name)),
+      openTrack: _openTrackDetailDesktop,
+      openHome: () => _navigateDesktop(const DesktopRoute.home()),
+      openSearch: () {
+        _navigateDesktop(const DesktopRoute.search());
+        _desktopSearchFocusNode.requestFocus();
+      },
+      openProfile: () => _navigateDesktop(const DesktopRoute.profile()),
+      toggleLyrics: () => _toggleLyricsDesktop(player),
+      toggleRightPanel: () => setState(() => _isRightPanelOpen = !_isRightPanelOpen),
+      createPlaylist: () => HomeScreen.showCreatePlaylistDialog(context),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Column(
+          children: [
+            DesktopTopBar(
+              canGoBack: _canGoBackDesktop,
+              canGoForward: _canGoForwardDesktop,
+              isHomeActive: !_isLyricsOpen && route.type == DesktopRouteType.home,
+              isProfileActive: !_isLyricsOpen && route.type == DesktopRouteType.profile,
+              searchFocusNode: _desktopSearchFocusNode,
+              searchController: _desktopSearchController,
+              onGoBack: _goBackDesktop,
+              onGoForward: _goForwardDesktop,
+              onOpenHome: () => _navigateDesktop(const DesktopRoute.home()),
+              onOpenProfile: () => _navigateDesktop(const DesktopRoute.profile()),
+              onSearchChanged: (value) {
+                context.read<LibraryProvider>().setSearchQuery(value);
+                if (value.isNotEmpty && route.type != DesktopRouteType.search) {
+                  _navigateDesktop(const DesktopRoute.search());
+                } else {
+                  setState(() => _isLyricsOpen = false);
+                }
+              },
+              onClearSearch: () {
+                _desktopSearchController.clear();
+                context.read<LibraryProvider>().setSearchQuery('');
+                setState(() {});
+              },
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
                   children: [
-                    ListTile(
-                      dense: true,
-                      shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusSmall),
-                      leading: const Icon(Icons.favorite_rounded, color: DynamicsTheme.spotifyGreen, size: 18),
-                      title: const Text(
-                        'Liked Songs',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: DynamicsTheme.textBase, fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const PlaylistDetailScreen(
-                              playlistId: DynamicsConstants.likedSongsPlaylistId,
-                            ),
-                          ),
-                        );
-                      },
+                    DesktopLibrarySidebar(
+                      mode: effectiveLibraryMode,
+                      activePlaylistId:
+                          !_isLyricsOpen && route.type == DesktopRouteType.playlist
+                              ? route.id
+                              : null,
+                      onModeChanged: (mode) => setState(() => _libraryMode = mode),
+                      onSelectPlaylist: (id) =>
+                          _navigateDesktop(DesktopRoute.playlist(id)),
+                      onCreatePlaylist: () =>
+                          HomeScreen.showCreatePlaylistDialog(context),
                     ),
-                    for (final pl in playlists)
-                      ListTile(
-                        dense: true,
-                        shape: RoundedRectangleBorder(borderRadius: DynamicsTheme.radiusSmall),
-                        leading: const Icon(Icons.queue_music_rounded, color: DynamicsTheme.textMuted, size: 18),
-                        title: Text(
-                          pl.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 13),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: DynamicsTheme.radiusCard,
+                        child: Material(
+                          color: DynamicsTheme.nearBlack,
+                          child: _buildDesktopCenterContent(player),
                         ),
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PlaylistDetailScreen(playlistId: pl.id),
-                            ),
-                          );
-                        },
                       ),
+                    ),
+                    if (showRightPanel) ...[
+                      const SizedBox(width: 8),
+                      DesktopQueuePanel(
+                        onClose: () => setState(() => _isRightPanelOpen = false),
+                      ),
+                    ],
                   ],
                 ),
               ),
-            ],
+            ),
+            DesktopPlayerBar(
+              player: player,
+              isTrackDetailActive:
+                  !_isLyricsOpen && route.type == DesktopRouteType.track,
+              isLyricsOpen: _isLyricsOpen && currentSong != null,
+              isQueueOpen: showRightPanel,
+              onOpenTrackDetail: () {
+                if (currentSong != null) {
+                  _openTrackDetailDesktop(currentSong);
+                }
+              },
+              onToggleLyrics: () => _toggleLyricsDesktop(player),
+              onToggleQueue: () =>
+                  setState(() => _isRightPanelOpen = !_isRightPanelOpen),
+              onOpenFullPlayer: _openFullPlayer,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileScaffold(BuildContext context, PlayerProvider player) {
+    final currentSong = player.currentSong;
+
+    return Scaffold(
+      backgroundColor: DynamicsTheme.nearBlack,
+      body: Stack(
+        children: [
+          // Screen View Stack
+          IndexedStack(
+            index: _currentIndex,
+            children: _mobileScreens,
           ),
+
+          // Floating Mini Player docked above BottomNavigationBar
+          if (currentSong != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: MiniPlayer(
+                song: currentSong,
+                isPlaying: player.isPlaying,
+                isBuffering: player.isBuffering,
+                progress: player.progress,
+                onTap: _openFullPlayer,
+                onPlayPause: () => player.togglePlayPause(),
+                onToggleFavorite: () => player.toggleFavorite(),
+              ),
+            ),
+        ],
+      ),
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: DynamicsTheme.darkCard, width: 0.5),
+          ),
+        ),
+        child: BottomNavigationBar(
+          currentIndex: _currentIndex,
+          backgroundColor: DynamicsTheme.darkSurface,
+          selectedItemColor: DynamicsTheme.textBase,
+          unselectedItemColor: DynamicsTheme.textMuted,
+          selectedFontSize: 11,
+          unselectedFontSize: 11,
+          type: BottomNavigationBarType.fixed,
+          onTap: (index) {
+            setState(() {
+              _currentIndex = index;
+            });
+          },
+          items: const [
+            BottomNavigationBarItem(
+              icon: Icon(Icons.home_outlined),
+              activeIcon: Icon(Icons.home_filled),
+              label: 'Library',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.search_outlined),
+              activeIcon: Icon(Icons.search_rounded),
+              label: 'Search',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.queue_music_outlined),
+              activeIcon: Icon(Icons.queue_music_rounded),
+              label: 'Queue',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.person_outline_rounded),
+              activeIcon: Icon(Icons.person_rounded),
+              label: 'Profile',
+            ),
+          ],
         ),
       ),
     );
@@ -197,9 +384,9 @@ class _MainScaffoldState extends State<MainScaffold> {
   @override
   Widget build(BuildContext context) {
     final player = context.watch<PlayerProvider>();
-    final currentSong = player.currentSong;
     final playbackError = player.playbackError;
-    final isDesktop = MediaQuery.sizeOf(context).width >= MainScaffold.desktopBreakpoint;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final isDesktop = viewportWidth >= MainScaffold.desktopBreakpoint;
 
     if (playbackError != null && playbackError != _lastShownPlaybackError) {
       _lastShownPlaybackError = playbackError;
@@ -230,104 +417,9 @@ class _MainScaffoldState extends State<MainScaffold> {
       });
     }
 
-    final Widget scaffold = isDesktop
-        ? Scaffold(
-            backgroundColor: DynamicsTheme.nearBlack,
-            body: Column(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      _buildDesktopSidebar(context),
-                      Expanded(
-                        child: IndexedStack(
-                          index: _currentIndex,
-                          children: _screens,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                DesktopPlayerBar(
-                  player: player,
-                  onOpenFullPlayer: _openFullPlayer,
-                  onOpenQueue: () => setState(() => _currentIndex = 2),
-                ),
-              ],
-            ),
-          )
-        : Scaffold(
-            backgroundColor: DynamicsTheme.nearBlack,
-            body: Stack(
-              children: [
-                // Screen View Stack
-                IndexedStack(
-                  index: _currentIndex,
-                  children: _screens,
-                ),
-
-                // Floating Mini Player docked above BottomNavigationBar
-                if (currentSong != null)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: MiniPlayer(
-                      song: currentSong,
-                      isPlaying: player.isPlaying,
-                      isBuffering: player.isBuffering,
-                      progress: player.progress,
-                      onTap: _openFullPlayer,
-                      onPlayPause: () => player.togglePlayPause(),
-                      onToggleFavorite: () => player.toggleFavorite(),
-                    ),
-                  ),
-              ],
-            ),
-            bottomNavigationBar: Container(
-              decoration: const BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: DynamicsTheme.darkCard, width: 0.5),
-                ),
-              ),
-              child: BottomNavigationBar(
-                currentIndex: _currentIndex,
-                backgroundColor: DynamicsTheme.darkSurface,
-                selectedItemColor: DynamicsTheme.textBase,
-                unselectedItemColor: DynamicsTheme.textMuted,
-                selectedFontSize: 11,
-                unselectedFontSize: 11,
-                type: BottomNavigationBarType.fixed,
-                onTap: (index) {
-                  setState(() {
-                    _currentIndex = index;
-                  });
-                },
-                items: const [
-                  BottomNavigationBarItem(
-                    icon: Icon(Icons.home_outlined),
-                    activeIcon: Icon(Icons.home_filled),
-                    label: 'Library',
-                  ),
-                  BottomNavigationBarItem(
-                    icon: Icon(Icons.search_outlined),
-                    activeIcon: Icon(Icons.search_rounded),
-                    label: 'Search',
-                  ),
-                  BottomNavigationBarItem(
-                    icon: Icon(Icons.queue_music_outlined),
-                    activeIcon: Icon(Icons.queue_music_rounded),
-                    label: 'Queue',
-                  ),
-                  BottomNavigationBarItem(
-                    icon: Icon(Icons.person_outline_rounded),
-                    activeIcon: Icon(Icons.person_rounded),
-                    label: 'Profile',
-                  ),
-                ],
-              ),
-            ),
-          );
+    final scaffold = isDesktop
+        ? _buildDesktopScaffold(context, player, viewportWidth)
+        : _buildMobileScaffold(context, player);
 
     return CallbackShortcuts(
       bindings: {
@@ -337,7 +429,17 @@ class _MainScaffoldState extends State<MainScaffold> {
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-          setState(() => _currentIndex = 1);
+          if (isDesktop) {
+            _navigateDesktop(const DesktopRoute.search());
+            _desktopSearchFocusNode.requestFocus();
+          } else {
+            setState(() => _currentIndex = 1);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (isDesktop && _isLyricsOpen) {
+            setState(() => _isLyricsOpen = false);
+          }
         },
         const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () {
           if (player.currentSong != null) {

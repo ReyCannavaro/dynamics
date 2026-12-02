@@ -107,6 +107,9 @@ class LibraryProvider extends ChangeNotifier {
   int get offlineTracksCount => _songs.where((s) => s.isDownloadedLocally).length;
   int get streamOnlyCount => _songs.where((s) => s.isStreamOnly).length;
 
+  /// Returns the complete unfiltered library tracks.
+  List<Song> get allSongs => List.unmodifiable(_songs);
+
   /// Returns all songs saved offline in the app directory.
   List<Song> get downloadedSongs =>
       songs.where((s) => s.isDownloadedLocally).toList();

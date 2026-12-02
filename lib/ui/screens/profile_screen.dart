@@ -12,6 +12,7 @@ import '../../providers/profile_provider.dart';
 import '../../services/backup_service.dart';
 import '../../services/storage_service.dart';
 import '../widgets/album_art_image.dart';
+import '../widgets/desktop_shell_scope.dart';
 import '../widgets/equalizer_sheet.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/wrapped_share_card.dart';
@@ -713,13 +714,13 @@ class ProfileScreen extends StatelessWidget {
               else ...[
                 // Pinned Liked Songs Card
                 if (profileProvider.totalFavorites > 0)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 8.0),
-                    decoration: BoxDecoration(
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8.0),
+                    child: Material(
                       color: DynamicsTheme.darkSurface,
                       borderRadius: DynamicsTheme.radiusCard,
-                    ),
-                    child: ListTile(
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
                       leading: ClipRRect(
                         borderRadius: BorderRadius.circular(6),
@@ -765,14 +766,20 @@ class ProfileScreen extends StatelessWidget {
                         size: 20,
                       ),
                       onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const PlaylistDetailScreen(
-                              playlistId: DynamicsConstants.likedSongsPlaylistId,
+                        final desktop = DesktopShellScope.maybeOf(context);
+                        if (desktop != null) {
+                          desktop.openPlaylist(DynamicsConstants.likedSongsPlaylistId);
+                        } else {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const PlaylistDetailScreen(
+                                playlistId: DynamicsConstants.likedSongsPlaylistId,
+                              ),
                             ),
-                          ),
-                        );
+                          );
+                        }
                       },
+                    ),
                     ),
                   ),
 
@@ -793,13 +800,13 @@ class ProfileScreen extends StatelessWidget {
 
                     final hasCustomCover = playlist.coverPath != null && File(playlist.coverPath!).existsSync();
 
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8.0),
-                      decoration: BoxDecoration(
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8.0),
+                      child: Material(
                         color: DynamicsTheme.darkSurface,
                         borderRadius: DynamicsTheme.radiusCard,
-                      ),
-                      child: ListTile(
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
                         leading: ClipRRect(
                           borderRadius: BorderRadius.circular(6),
@@ -848,12 +855,18 @@ class ProfileScreen extends StatelessWidget {
                           size: 20,
                         ),
                         onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
-                            ),
-                          );
+                          final desktop = DesktopShellScope.maybeOf(context);
+                          if (desktop != null) {
+                            desktop.openPlaylist(playlist.id);
+                          } else {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
+                              ),
+                            );
+                          }
                         },
+                      ),
                       ),
                     );
                   }),

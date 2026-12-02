@@ -9,6 +9,7 @@ import '../../providers/player_provider.dart';
 import '../screens/artist_detail_screen.dart';
 import 'add_to_playlist_sheet.dart';
 import 'album_art_image.dart';
+import 'desktop_shell_scope.dart';
 
 /// Spotify-styled song row with thumbnail, title, artist, active playback indicator, and options menu
 class SongTile extends StatelessWidget {
@@ -225,11 +226,16 @@ class SongTile extends StatelessWidget {
                     library.removeOfflineCopy(song);
                   } else if (value == 'go_to_artist') {
                     final primaryArtist = LibraryProvider.extractArtistNames(song.artist).first;
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => ArtistDetailScreen(title: primaryArtist),
-                      ),
-                    );
+                    final desktop = DesktopShellScope.maybeOf(context);
+                    if (desktop != null) {
+                      desktop.openArtist(primaryArtist);
+                    } else {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ArtistDetailScreen(title: primaryArtist),
+                        ),
+                      );
+                    }
                   } else if (value == 'playlist') {
                     AddToPlaylistSheet.show(context, song);
                   } else if (value == 'remove_from_playlist') {
