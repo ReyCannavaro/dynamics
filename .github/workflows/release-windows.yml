@@ -1,0 +1,87 @@
+name: Build & Release Windows Desktop App
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - dev
+      - main
+    paths:
+      - 'lib/**'
+      - 'windows/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/release-windows.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target GitHub release tag (defaults to latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    name: Build Windows x64 Portable Zip
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.6'
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows desktop target
+        run: flutter config --enable-windows-desktop
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows Release
+        run: flutter build windows --release
+
+      - name: Package portable Dynamics Windows zip
+        shell: pwsh
+        run: |
+          $releaseDir = "build\windows\x64\runner\Release"
+          if (-not (Test-Path "$releaseDir\dynamics.exe")) {
+            throw "Expected dynamics.exe in $releaseDir"
+          }
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath "dynamics-windows-x64.zip" -Force
+          Get-Item "dynamics-windows-x64.zip" | Select-Object Name, Length
+
+      - name: Upload Windows workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamics-windows-x64
+          path: dynamics-windows-x64.zip
+          retention-days: 14
+
+      - name: Attach Windows zip to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.event.inputs.release_tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag) -and "${{ github.ref }}" -like "refs/tags/v*") {
+            $tag = "${{ github.ref_name }}"
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $tag = gh release list --limit 1 --json tagName -q ".[0].tagName"
+          }
+
+          if (-not [string]::IsNullOrWhiteSpace($tag)) {
+            Write-Host "Uploading dynamics-windows-x64.zip to release $tag..."
+            gh release upload "$tag" "dynamics-windows-x64.zip" --clobber
+          } else {
+            Write-Host "No release found yet; skipping release asset upload."
+          }

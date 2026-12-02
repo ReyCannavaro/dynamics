@@ -203,5 +203,46 @@ void main() {
       expect(find.text('Rey Cannavaro'), findsOneWidget);
       expect(find.text('LISTENING TIME'), findsOneWidget);
     });
+
+    testWidgets('MainScaffold adapts to Spotify Desktop layout at 1280x720', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final libraryProvider = LibraryProvider(storageService: storage);
+      final playerProvider = PlayerProvider(storageService: storage);
+      final profileProvider = ProfileProvider(storageService: storage);
+      final playlistProvider = PlaylistProvider(storage: storage);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: libraryProvider),
+            ChangeNotifierProvider.value(value: playerProvider),
+            ChangeNotifierProvider.value(value: profileProvider),
+            ChangeNotifierProvider.value(value: playlistProvider),
+          ],
+          child: MaterialApp(
+            theme: DynamicsTheme.themeData,
+            home: const MainScaffold(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('YOUR PLAYLISTS'), findsOneWidget);
+      expect(find.text('Liked Songs'), findsOneWidget);
+      expect(find.text('Select a track to play'), findsOneWidget);
+      expect(find.byType(BottomNavigationBar), findsNothing);
+
+      // Volume controls work cleanly
+      await playerProvider.setVolume(0.4);
+      expect(playerProvider.volume, 0.4);
+      await playerProvider.toggleMute();
+      expect(playerProvider.volume, 0.0);
+      await playerProvider.toggleMute();
+      expect(playerProvider.volume, 0.4);
+    });
   });
 }
