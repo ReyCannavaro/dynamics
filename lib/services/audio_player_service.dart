@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -17,7 +18,28 @@ class AudioPlayerService {
     return _instance!;
   }
 
+  /// Ensures desktop audio playback backend (`media_kit` / libmpv) is registered
+  /// for Windows and Linux without altering Android/iOS native backends.
+  static void ensureDesktopAudioBackendInitialized() {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    if (Platform.isWindows || Platform.isLinux) {
+      try {
+        JustAudioMediaKit.title = 'Dynamics';
+        JustAudioMediaKit.ensureInitialized(
+          windows: true,
+          linux: true,
+          android: false,
+          iOS: false,
+          macOS: false,
+        );
+      } catch (e) {
+        debugPrint('Desktop media_kit init skipped: $e');
+      }
+    }
+  }
+
   AudioPlayerService._internal() {
+    ensureDesktopAudioBackendInitialized();
     if (isEqualizerSupported) {
       _equalizer = AndroidEqualizer();
       _player = AudioPlayer(
@@ -595,6 +617,7 @@ class AudioPlayerService {
   }
 
   Future<void> setVolume(double volume) async {
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
     try {
       await _player.setVolume(volume.clamp(0.0, 1.0));
     } catch (_) {

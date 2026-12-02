@@ -14,6 +14,7 @@ import 'package:dynamics/ui/widgets/song_tile.dart';
 import 'package:dynamics/ui/widgets/mini_player.dart';
 import 'package:dynamics/ui/screens/home_screen.dart';
 import 'package:dynamics/ui/screens/main_scaffold.dart';
+import 'package:dynamics/ui/screens/lyrics_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -202,6 +203,86 @@ void main() {
       await tester.pump();
       expect(find.text('Rey Cannavaro'), findsOneWidget);
       expect(find.text('LISTENING TIME'), findsOneWidget);
+    });
+
+    testWidgets('MainScaffold adapts to Spotify Desktop layout at 1280x720', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final libraryProvider = LibraryProvider(storageService: storage);
+      final playerProvider = PlayerProvider(storageService: storage);
+      final profileProvider = ProfileProvider(storageService: storage);
+      final playlistProvider = PlaylistProvider(storage: storage);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: libraryProvider),
+            ChangeNotifierProvider.value(value: playerProvider),
+            ChangeNotifierProvider.value(value: profileProvider),
+            ChangeNotifierProvider.value(value: playlistProvider),
+          ],
+          child: MaterialApp(
+            theme: DynamicsTheme.themeData,
+            home: const MainScaffold(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('YOUR PLAYLISTS'), findsOneWidget);
+      expect(find.text('Liked Songs'), findsOneWidget);
+      expect(find.text('Select a track to play'), findsOneWidget);
+      expect(find.byType(BottomNavigationBar), findsNothing);
+
+      // Volume controls work cleanly
+      await playerProvider.setVolume(0.4);
+      expect(playerProvider.volume, 0.4);
+      await playerProvider.toggleMute();
+      expect(playerProvider.volume, 0.0);
+      await playerProvider.toggleMute();
+      expect(playerProvider.volume, 0.4);
+    });
+
+    testWidgets('LyricsScreen renders Previous, Play/Pause, and Next controls with cached lyrics', (tester) async {
+      const song = Song(
+        id: 'lyrics_ctrl_song',
+        title: 'After Hours',
+        artist: 'The Weeknd',
+        album: 'After Hours',
+        durationMs: 360000,
+        filePath: '/music/after_hours.mp3',
+      );
+
+      await tester.runAsync(() async {
+        await storage.saveLyrics(
+          song.id,
+          '[00:01.00] Thought I almost died in my dream again\n[00:05.00] Baby almost fought it',
+        );
+      });
+
+      final playerProvider = PlayerProvider(storageService: storage);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: playerProvider,
+          child: MaterialApp(
+            theme: DynamicsTheme.themeData,
+            home: const LyricsScreen(song: song),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('After Hours'), findsOneWidget);
+      expect(find.text('The Weeknd'), findsOneWidget);
+      expect(find.byIcon(Icons.skip_previous_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.skip_next_rounded), findsOneWidget);
+      expect(find.textContaining('Thought I almost died'), findsOneWidget);
     });
   });
 }

@@ -25,6 +25,7 @@ class _LyricsScreenState extends State<LyricsScreen> {
   final LyricsService _lyricsService = LyricsService.instance;
   final ScrollController _scrollController = ScrollController();
 
+  late Song _activeSong;
   List<LyricLine> _lyrics = [];
   bool _isLoading = true;
   int _lastActiveIndex = -1;
@@ -33,17 +34,19 @@ class _LyricsScreenState extends State<LyricsScreen> {
   @override
   void initState() {
     super.initState();
-    _backdropColor = AlbumColorExtractor.getCachedColor(widget.song.id) ?? DynamicsTheme.nearBlack;
+    _activeSong = widget.song;
+    _backdropColor = AlbumColorExtractor.getCachedColor(_activeSong.id) ?? DynamicsTheme.nearBlack;
     _resolveBackdropColor();
     _fetchLyrics();
   }
 
   Future<void> _resolveBackdropColor() async {
+    final targetSong = _activeSong;
     final extracted = await AlbumColorExtractor.extractDominantColor(
-      widget.song.id,
-      widget.song.coverArtBytes,
+      targetSong.id,
+      targetSong.coverArtBytes,
     );
-    if (mounted && extracted != _backdropColor) {
+    if (mounted && targetSong.id == _activeSong.id && extracted != _backdropColor) {
       setState(() => _backdropColor = extracted);
     }
   }
@@ -51,9 +54,10 @@ class _LyricsScreenState extends State<LyricsScreen> {
   @override
   void didUpdateWidget(covariant LyricsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.song.id != widget.song.id) {
+    if (oldWidget.song.id != widget.song.id && widget.song.id != _activeSong.id) {
+      _activeSong = widget.song;
       _lastActiveIndex = -1;
-      _backdropColor = AlbumColorExtractor.getCachedColor(widget.song.id) ??
+      _backdropColor = AlbumColorExtractor.getCachedColor(_activeSong.id) ??
           DynamicsTheme.nearBlack;
       _resolveBackdropColor();
       _fetchLyrics();
@@ -67,16 +71,17 @@ class _LyricsScreenState extends State<LyricsScreen> {
   }
 
   Future<void> _fetchLyrics({bool forceRefresh = false}) async {
+    final targetSong = _activeSong;
     setState(() => _isLoading = true);
 
     final playerDurationMs = context.read<PlayerProvider>().duration.inMilliseconds;
     final raw = await _lyricsService.getLyrics(
-      widget.song,
+      targetSong,
       fallbackDurationMs: playerDurationMs,
       forceRefresh: forceRefresh,
     );
 
-    if (mounted) {
+    if (mounted && targetSong.id == _activeSong.id) {
       setState(() {
         _lyrics = raw != null ? _lyricsService.parseLrc(raw) : [];
         _isLoading = false;
@@ -103,6 +108,18 @@ class _LyricsScreenState extends State<LyricsScreen> {
   @override
   Widget build(BuildContext context) {
     final player = context.watch<PlayerProvider>();
+    final currentPlayerSong = player.currentSong;
+    if (currentPlayerSong != null && currentPlayerSong.id != _activeSong.id) {
+      _activeSong = currentPlayerSong;
+      _lastActiveIndex = -1;
+      _backdropColor = AlbumColorExtractor.getCachedColor(_activeSong.id) ??
+          DynamicsTheme.nearBlack;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _resolveBackdropColor();
+        _fetchLyrics();
+      });
+    }
     final activeIndex = _lyricsService.getActiveLyricIndex(_lyrics, player.position);
 
     // Auto-scroll when active lyric line advances
@@ -174,7 +191,7 @@ class _LyricsScreenState extends State<LyricsScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  widget.song.title,
+                  _activeSong.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -184,7 +201,7 @@ class _LyricsScreenState extends State<LyricsScreen> {
                   ),
                 ),
                 Text(
-                  widget.song.artist,
+                  _activeSong.artist,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -340,59 +357,102 @@ class _LyricsScreenState extends State<LyricsScreen> {
   }
 
   Widget _buildBottomControls(PlayerProvider player) {
+    final maxMs = player.duration.inMilliseconds > 0
+        ? player.duration.inMilliseconds.toDouble()
+        : 1.0;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 10.0),
+      padding: const EdgeInsets.fromLTRB(20.0, 8.0, 20.0, 14.0),
       decoration: const BoxDecoration(
         color: DynamicsTheme.darkSurface,
         border: Border(top: BorderSide(color: DynamicsTheme.darkCard, width: 0.5)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            player.formattedPosition,
-            style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 11),
+          Row(
+            children: [
+              Text(
+                player.formattedPosition,
+                style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 11),
+              ),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2.5,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4.5),
+                    activeTrackColor: DynamicsTheme.spotifyGreen,
+                    inactiveTrackColor: DynamicsTheme.borderGray,
+                    thumbColor: DynamicsTheme.textBase,
+                  ),
+                  child: Slider(
+                    min: 0.0,
+                    max: maxMs,
+                    value: player.position.inMilliseconds.toDouble().clamp(0.0, maxMs),
+                    onChanged: (val) => player.seek(Duration(milliseconds: val.toInt())),
+                  ),
+                ),
+              ),
+              Text(
+                player.formattedDuration,
+                style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 11),
+              ),
+            ],
           ),
-          Expanded(
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 2.5,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4.5),
-                activeTrackColor: DynamicsTheme.spotifyGreen,
-                inactiveTrackColor: DynamicsTheme.borderGray,
-                thumbColor: DynamicsTheme.textBase,
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Previous Track',
+                icon: const Icon(
+                  Icons.skip_previous_rounded,
+                  color: DynamicsTheme.textBase,
+                  size: 32,
+                ),
+                splashRadius: 24,
+                onPressed: () => player.previous(),
               ),
-              child: Slider(
-                min: 0.0,
-                max: player.duration.inMilliseconds > 0
-                    ? player.duration.inMilliseconds.toDouble()
-                    : 1.0,
-                value: player.position.inMilliseconds
-                    .toDouble()
-                    .clamp(0.0, player.duration.inMilliseconds.toDouble()),
-                onChanged: (val) => player.seek(Duration(milliseconds: val.toInt())),
+              const SizedBox(width: 22),
+              GestureDetector(
+                onTap: () => player.togglePlayPause(),
+                child: Container(
+                  width: 46,
+                  height: 46,
+                  decoration: const BoxDecoration(
+                    color: DynamicsTheme.spotifyGreen,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: (player.isBuffering && !player.isPlaying)
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              valueColor: AlwaysStoppedAnimation<Color>(Colors.black),
+                            ),
+                          )
+                        : Icon(
+                            player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                            color: Colors.black,
+                            size: 26,
+                          ),
+                  ),
+                ),
               ),
-            ),
-          ),
-          Text(
-            player.formattedDuration,
-            style: const TextStyle(color: DynamicsTheme.textMuted, fontSize: 11),
-          ),
-          const SizedBox(width: 12),
-          GestureDetector(
-            onTap: () => player.togglePlayPause(),
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: const BoxDecoration(
-                color: DynamicsTheme.spotifyGreen,
-                shape: BoxShape.circle,
+              const SizedBox(width: 22),
+              IconButton(
+                tooltip: 'Next Track',
+                icon: const Icon(
+                  Icons.skip_next_rounded,
+                  color: DynamicsTheme.textBase,
+                  size: 32,
+                ),
+                splashRadius: 24,
+                onPressed: () => player.next(),
               ),
-              child: Icon(
-                player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                color: Colors.black,
-                size: 22,
-              ),
-            ),
+            ],
           ),
         ],
       ),

@@ -24,6 +24,9 @@ void main() async {
     ),
   );
 
+  // Register Windows/Linux media_kit backend before initializing AudioPlayerService
+  AudioPlayerService.ensureDesktopAudioBackendInitialized();
+
   // Initialize offline storage & background audio services
   await StorageService.instance.init();
   await AudioPlayerService.instance.init();

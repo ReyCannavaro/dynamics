@@ -78,6 +78,29 @@ class PlayerProvider extends ChangeNotifier {
   LoopMode _loopMode = LoopMode.off;
   LoopMode get loopMode => _loopMode;
 
+  double _volume = 1.0;
+  double get volume => _volume;
+  double _volumeBeforeMute = 1.0;
+
+  Future<void> setVolume(double value) async {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    _volume = clamped;
+    if (clamped > 0.0) {
+      _volumeBeforeMute = clamped;
+    }
+    await _audioService.setVolume(_volume);
+    notifyListeners();
+  }
+
+  Future<void> toggleMute() async {
+    if (_volume > 0.0) {
+      _volumeBeforeMute = _volume;
+      await setVolume(0.0);
+    } else {
+      await setVolume(_volumeBeforeMute > 0.0 ? _volumeBeforeMute : 1.0);
+    }
+  }
+
   // Milestone tracking for offline statistics
   bool _milestoneCounted = false;
   int _lastAccumulatedSecond = 0;
@@ -384,7 +407,7 @@ class PlayerProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _audioService.setVolume(1.0);
+      await _audioService.setVolume(_volume);
       await _audioService.setPlaylist(
         targetQueue,
         initialIndex: initialIndex >= 0 ? initialIndex : 0,
@@ -515,7 +538,7 @@ class PlayerProvider extends ChangeNotifier {
 
     _playbackError = null;
     try {
-      await _audioService.setVolume(1.0);
+      await _audioService.setVolume(_volume);
       await _audioService.play();
     } catch (e) {
       _handlePlaybackException(e);
@@ -558,13 +581,13 @@ class PlayerProvider extends ChangeNotifier {
 
     if (duration <= Duration.zero) {
       _sleepRemaining = null;
-      _audioService.setVolume(1.0);
+      _audioService.setVolume(_volume);
       notifyListeners();
       return;
     }
 
     _sleepRemaining = duration;
-    _audioService.setVolume(1.0);
+    _audioService.setVolume(_volume);
     notifyListeners();
 
     _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
@@ -578,14 +601,14 @@ class PlayerProvider extends ChangeNotifier {
         timer.cancel();
         _sleepRemaining = null;
         await _audioService.pause();
-        // Restore full volume immediately after pausing so next manual play works cleanly
-        await _audioService.setVolume(1.0);
+        // Restore user volume immediately after pausing so next manual play works cleanly
+        await _audioService.setVolume(_volume);
         notifyListeners();
       } else {
         _sleepRemaining = Duration(seconds: nextSeconds);
         // Smooth fade-out during the final 5 seconds
         if (nextSeconds <= 5) {
-          await _audioService.setVolume(nextSeconds / 5.0);
+          await _audioService.setVolume(_volume * (nextSeconds / 5.0));
         }
         notifyListeners();
       }
@@ -598,7 +621,7 @@ class PlayerProvider extends ChangeNotifier {
     _sleepRemaining = null;
     _stopAfterCurrentTrack = true;
     _sleepEndTrackId = _currentSong?.id;
-    _audioService.setVolume(1.0);
+    _audioService.setVolume(_volume);
     notifyListeners();
   }
 
@@ -609,7 +632,7 @@ class PlayerProvider extends ChangeNotifier {
     _sleepRemaining = null;
     _stopAfterCurrentTrack = false;
     _sleepEndTrackId = null;
-    _audioService.setVolume(1.0);
+    _audioService.setVolume(_volume);
     notifyListeners();
   }
 
